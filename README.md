@@ -539,3 +539,10 @@ calibration, never these annotations or truth files.
 The scenes are deterministic, static and synthetic. The supplied example uses
 ideal sensor noise; it does not model people, movable furniture, stair nosings,
 handrails, lighting changes or photorealistic appearance.
+
+### Four fixed tags in three rooms, visited twice
+
+[`examples/three_tag_visits.yaml`](examples/three_tag_visits.yaml) defines three
+separate alcoves with 36h11 IDs 1, 2, 3, 4 and a 198-second two-tour trajectory
+visiting **1 → 2 → 3 → 1 → 2 → 3**. IDs **2 + 4** share the central room and are visible together. The door geometry hides tags in the other rooms. See [the scenario notes](examples/three_tag_visits.md) for generation,
+live streaming, dimensions and validation.

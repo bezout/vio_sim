@@ -68,6 +68,16 @@ static void scene_metadata(const Scene& s,const fs::path& root) {
     if(s.name=="office_tag" || s.name=="office_tag_near")
         f<<",\n  \"static_tags\": [{\"family\":\"36h11\",\"id\":0,\"size_m\":0.8,"
           "\"center_world_m\":[-1.7,7,2],\"normal_world\":[0,-1,0]}]";
+    if(s.name=="three_tag_rooms") {
+        f<<",\n  \"static_tags\": [";
+        for(int i=0;i<3;++i) {
+            if(i) f<<",";
+            f<<"{\"family\":\"36h11\",\"id\":"<<i+1<<",\"size_m\":0.8,"
+                "\"center_world_m\":["<<-4.5+4.5*i<<",7,1.5],\"normal_world\":[0,-1,0]}";
+        }
+        f<<",{\"family\":\"36h11\",\"id\":4,\"size_m\":0.8,"
+            "\"center_world_m\":[1.2,7,1.5],\"normal_world\":[0,-1,0]}]";
+    }
     f<<"\n}\n";
 }
 static int64_t imu_files(Simulation& simulation,const fs::path& root) {

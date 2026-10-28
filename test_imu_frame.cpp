@@ -33,7 +33,7 @@ int main() {
         for(const auto& name:trajectory_names()) {
             if(name=="random_long") continue;
             Config c=config; c.trajectory=name;c.duration=72;
-            c.scene=name=="multilevel_walk"?"multilevel":name=="tables_walk"?"flat_tables":"office";
+            c.scene=name=="three_tag_visits"?"three_tag_rooms":name=="multilevel_walk"?"multilevel":name=="tables_walk"?"flat_tables":"office";
             validate_config(c);
             Config old=c; old.imu_frame="legacy_z_up";
             const Rig new_rig(c),old_rig(old);

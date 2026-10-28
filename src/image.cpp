@@ -126,6 +126,20 @@ TextureBank::TextureBank(const std::filesystem::path& root,bool with_lab_room) {
     for(int y=0;y<side;++y) for(int x=0;x<side;++x)
         marker.data[size_t(y)*side+x]=tag[y/cell][x/cell]=='1'?255:0;
     textures.emplace_back(marker);
+    // Canonical tag36h11 IDs 1, 2, 3, 4 from the vendored family, with the
+    // same white margin and black-border physical size as ID 0 above.
+    static const char* extra_tags[4][10]={
+        {"1111111111", "1000000001", "1011011001", "1001011101", "1011110001", "1001100001", "1010110101", "1000100101", "1000000001", "1111111111"},
+        {"1111111111", "1000000001", "1011011101", "1001001001", "1010000001", "1000100101", "1000010001", "1000111001", "1000000001", "1111111111"},
+        {"1111111111", "1000000001", "1011100101", "1000011101", "1010011101", "1010100101", "1011001001", "1001100001", "1000000001", "1111111111"},
+        {"1111111111", "1000000001", "1011101001", "1011110001", "1010111101", "1000101001", "1010000001", "1010001001", "1000000001", "1111111111"}
+    };
+    for(const auto& pattern:extra_tags) {
+        Image8 tag_image{side,side,std::vector<uint8_t>(side*side)};
+        for(int y=0;y<side;++y) for(int x=0;x<side;++x)
+            tag_image.data[size_t(y)*side+x]=pattern[y/cell][x/cell]=='1'?255:0;
+        textures.emplace_back(tag_image);
+    }
     if(with_lab_room) {
         const std::vector<std::string> lab_names={"lab_floor","lab_plaster","lab_metal","lab_cabinet","lab_lockers_a","lab_lockers_b","lab_shelves","lab_cardboard","lab_instrument","lab_drawers","lab_whiteboard","lab_opening"};
         for(const auto& name:lab_names) textures.emplace_back(read_png(root/(name+".png")));

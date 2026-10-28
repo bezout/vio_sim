@@ -185,6 +185,45 @@ State state_at(double t,const Config& c,Vec3 anchor) {
         state.omega=basis.transpose()*state.omega;
         return state;
     };
+    if(c.trajectory=="three_tag_visits") {
+        struct Node { double t,x,y,yaw; };
+        static const auto nodes=[] {
+            std::vector<Node> out{{0,-4.5,-2,0}};
+            double time=0,heading=0;
+            auto add=[&](double dt,double x,double y,double yaw) {
+                time+=dt; out.push_back({time,x,y,yaw});
+            };
+            for(int lap=0;lap<2;++lap) for(int tag=0;tag<3;++tag) {
+                const double x=-4.5+4.5*tag;
+                add(8,x,4.5,heading); // approach along the doorway axis
+                add(3,x,4.5,heading); // observe the tag
+                add(4,x,4.5,heading+180);
+                add(8,x,-2,heading+180);
+                if(lap==1 && tag==2) { add(2,x,-2,heading+180); break; }
+                const bool return_to_first=tag==2;
+                const double travel_yaw=heading+(return_to_first?270:90);
+                add(2,x,-2,travel_yaw);
+                add(return_to_first?12:6,return_to_first?-4.5:x+4.5,-2,travel_yaw);
+                add(2,return_to_first?-4.5:x+4.5,-2,heading+(return_to_first?360:0));
+                if(return_to_first) heading+=360;
+            }
+            return out;
+        }();
+        // period denotes the duration of the complete two-tour tape (196 s).
+        const double rate=nodes.back().t/c.period;
+        const double clock=std::max(0.0,(t-c.warmup)*rate);
+        size_t i=0; while(i+1<nodes.size() && clock>nodes[i+1].t) ++i;
+        const auto& a=nodes[i];const auto& b=nodes[std::min(i+1,nodes.size()-1)];
+        Jet blend;
+        if(b.t>a.t && clock<b.t) {
+            const Jet u((clock-a.t)/(b.t-a.t),rate/(b.t-a.t));
+            const Jet u2=u*u,u3=u2*u;blend=Jet(10)*u3-Jet(15)*u3*u+Jet(6)*u3*u2;
+        } else if(clock>=b.t) blend=Jet(1);
+        const Jet x=Jet(a.x)+Jet(b.x-a.x)*blend,y=Jet(a.y)+Jet(b.y-a.y)*blend;
+        const Jet yaw=Jet(radians(a.yaw))+Jet(radians(b.yaw-a.yaw))*blend;
+        State state;state.p={x.v,y.v,1.5};state.v={x.d,y.d,0};state.a={x.dd,y.dd,0};
+        state.R=rz(-yaw.v);state.omega={0,0,-yaw.d};return in_imu_frame(state);
+    }
     if(c.trajectory=="multilevel_walk" || c.trajectory=="tables_walk") {
         struct Node { double time,x,y,z,yaw; };
         const bool flat=c.trajectory=="tables_walk";

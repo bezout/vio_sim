@@ -1,0 +1,19 @@
+# Two tours: rooms 1, 2, 3, then 1, 2, 3. Room 2 has adjacent IDs 2 and 4.
+# All four tags: 36h11, 0.8 m black-border side.
+scene: three_tag_rooms
+trajectory: three_tag_visits
+difficulty: easy
+warmup: 2
+period: 196
+duration: 198
+camera_hz: 20
+imu_hz: 200
+width: 640
+height: 400
+baseline: 0.08
+gravity: 9.80665
+seed: 1234
+samples: 1
+threads: 5
+renderer: cpu
+depth_every: 0

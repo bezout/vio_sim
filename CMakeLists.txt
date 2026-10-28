@@ -69,6 +69,10 @@ install(DIRECTORY assets DESTINATION share/viosim)
 install(DIRECTORY examples DESTINATION share/viosim)
 
 if(BUILD_TESTING)
+  add_executable(test_viosim_three_tags test_three_tags.cpp)
+  target_link_libraries(test_viosim_three_tags PRIVATE viosim_core)
+  add_test(NAME viosim_three_tags COMMAND $<TARGET_FILE:test_viosim_three_tags>
+      ${CMAKE_CURRENT_SOURCE_DIR}/examples/three_tag_visits.yaml)
   add_executable(test_viosim_helmet6 test_helmet6.cpp)
   target_link_libraries(test_viosim_helmet6 PRIVATE viosim_core)
   add_test(NAME viosim_helmet6 COMMAND $<TARGET_FILE:test_viosim_helmet6>

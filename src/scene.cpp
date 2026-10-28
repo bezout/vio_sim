@@ -24,6 +24,26 @@ Scene make_scene(const std::string& name) {
         decal(s.walls[1],2,2.95,0,2.05,DOOR); decal(s.walls[1],4.35,5.2,1.05,1.75,POSTER_LIGHT);
         solid(s.walls[2],-.8,.8,1.2,2.35,215); solid(s.walls[2],-.03,.03,1.2,2.35,100); solid(s.walls[2],-.8,.8,1.745,1.805,100);
         solid(s.walls[3],-1.1,1.1,1,1.8,35); solid(s.walls[3],-1.04,1.04,1.06,1.74,88);
+    } else if(name=="three_tag_rooms") {
+        s.room={{-7,-4,0},{7,7,3}}; s.anchor={-4.5,-2,1.5};
+        for(int face=0;face<4;++face) s.walls[face].base=tex(WALL,.4,.6);
+        // Three alcoves behind narrow doors. The doors and dividing walls
+        // prevent visibility across rooms, including from the aisle.
+        for(const auto& span:std::vector<std::array<double,2>>{
+                {-7,-5.15},{-3.85,-.65},{.65,3.85},{5.15,7}})
+            s.boxes.push_back({{{span[0],.85,0},{span[1],1.05,3}},WALL});
+        for(double x:{-2.25,2.25})
+            s.boxes.push_back({{{x-.1,1.0,0},{x+.1,7,3}},WALL});
+        for(int i=0;i<3;++i) {
+            const double x=-4.5+4.5*i;
+            decal(s.walls[3],x-.5,x+.5,1,2,APRILTAG_36H11_1+i);
+            auto& m=s.walls[3].decals.back().material;
+            m.vs=-1; m.vo=2;
+        }
+        // Room 2 contains two adjacent tags, visible in the same stereo pair.
+        decal(s.walls[3],.7,1.7,1,2,APRILTAG_36H11_4);
+        s.walls[3].decals.back().material.vs=-1;
+        s.walls[3].decals.back().material.vo=2;
     } else if(name=="multilevel" || name=="multilevel_tables" || name=="flat_tables") {
         const bool flat=name=="flat_tables";
         s.room={{-3,0,0},{3,16,flat?3.2:6.4}}; s.anchor={0,1.6,1.6};
