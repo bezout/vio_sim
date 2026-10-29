@@ -23,7 +23,7 @@ tags in other rooms during each visit, including while travelling in the aisle. 
 From the fast_slam source root, stream the scenario directly:
 
 ```bash
-ninja -C /tmp/slam_build_v24x -j10 slam-gui slam-fixed-frame
+ninja -C /tmp/slam_build_v24x -j10 slam-gui slam-anchor
 /tmp/slam_build_v24x/apps/slam_gui/slam-gui \
   --viosim "$PWD/third-party/viosim/examples/three_tag_visits.yaml" \
   --v2 --motion-init 1 --realtime 1 --display 1
@@ -32,14 +32,14 @@ ninja -C /tmp/slam_build_v24x -j10 slam-gui slam-fixed-frame
 For the multi-tag Raw/Filtered comparison:
 
 ```bash
-/tmp/slam_build_v24x/apps/slam_gui/slam-fixed-frame \
+/tmp/slam_build_v24x/apps/slam_gui/slam-anchor \
   --viosim "$PWD/third-party/viosim/examples/three_tag_visits.yaml" \
   --v2 --motion-init 1 --realtime 1 --display 1 \
   --apriltag-ids 1 2 3 4 --apriltag-size 0.8 --apriltag-hz 10
 ```
 
 The correctors learn fixed references by ID in common output coordinates.
-`slam-fixed-frame` now rejects poorly conditioned tag poses by default before
+`slam-anchor` now rejects poorly conditioned tag poses by default before
 reference learning and updates; use `--apriltag-quality-gate 0` for a control.
 Unknown tags inherit the existing correction when registered. Known co-visible
 tags infer device poses, robustly fused into one temporal update per frame.
