@@ -14,12 +14,18 @@ struct Camera {
     int width,height,samples;
     double fx,fy,cx,cy,eu,ev,xi,alpha,beta;
     bool seucm;
+    bool kbcm=false;
+    std::array<double,4> distortion{};
+    std::vector<uint8_t> valid;
+    double kb_theta_max=0,kb_radius_max=0;
     std::vector<RaySample> rays;
     explicit Camera(const Config&,bool precompute=true);
     Camera(const Config&,const CameraExtrinsic&,bool precompute=true);
     Vec3 unproject(double u,double v) const;
     std::array<double,2> project(Vec3 p) const;
 private:
+    double kb_radius(double theta) const;
+    double kb_radius_derivative(double theta) const;
     void prepare_rays(bool precompute);
 };
 struct Pose { Vec3 p; Mat3 R; };

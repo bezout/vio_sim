@@ -9,7 +9,7 @@ struct CameraExtrinsic {
     std::array<double,9> rotation{{1,0,0,0,1,0,0,0,1}};
     std::array<double,3> translation{{0,0,0}};
     bool rotation_set=false,translation_set=false;
-    // SEUCM: fx, fy, u0, v0, eu, ev, alpha, beta. Resolution is shared.
+    // SEUCM: fx,fy,u0,v0,eu,ev,alpha,beta; KBCM: fx,fy,u0,v0,k1,k2,k3,k4.
     std::array<double,8> intrinsics{};
     bool intrinsics_set=false;
 };

@@ -10,27 +10,64 @@ Camera::Camera(const Config& c,const CameraExtrinsic& calibration,bool precomput
         const auto& k=calibration.intrinsics;
         fx=k[0];fy=k[1];cx=k[2];cy=k[3];eu=k[4];ev=k[5];alpha=k[6];beta=k[7];
     }
+    kbcm=c.camera_model=="kbcm";
+    if(kbcm) {
+        for(int i=0;i<4;++i) distortion[i]=calibration.intrinsics[4+i];
+        // Invert only the first monotone, forward-facing branch of the KB polynomial.
+        kb_theta_max=1.5707963267948966;
+        for(int i=1;i<=512;++i) if(kb_radius_derivative(kb_theta_max*i/512)<=0) {
+            double lo=kb_theta_max*(i-1)/512,hi=kb_theta_max*i/512;
+            for(int n=0;n<48;++n) {double t=(lo+hi)*.5;if(kb_radius_derivative(t)>0) lo=t;else hi=t;}
+            kb_theta_max=(lo+hi)*.5;break;
+        }
+        kb_radius_max=kb_radius(kb_theta_max);
+    }
     prepare_rays(precompute);
+}
+double Camera::kb_radius(double theta) const {
+    const double z=theta*theta;
+    return theta*(1+z*(distortion[0]+z*(distortion[1]+z*(distortion[2]+z*distortion[3]))));
+}
+double Camera::kb_radius_derivative(double theta) const {
+    const double z=theta*theta;
+    return 1+z*(3*distortion[0]+z*(5*distortion[1]+z*(7*distortion[2]+z*9*distortion[3])));
 }
 void Camera::prepare_rays(bool precompute) {
     // Reject configurations whose image corners lie outside the inverse domain.
-    for(double u:{-.5,double(width)-.5}) for(double v:{-.5,double(height)-.5}) {
+    if(!kbcm) for(double u:{-.5,double(width)-.5}) for(double v:{-.5,double(height)-.5}) {
         const auto ray=unproject(u,v);
         if(!std::isfinite(ray.z)) throw std::invalid_argument("Camera image exceeds projection domain; reduce FOV or alpha/beta");
     }
     // FOV is measured between the outermost pixel centers on the horizontal midline.
+    if(kbcm) {
+        valid.resize(size_t(width)*height);
+        for(int y=0;y<height;++y) for(int x=0;x<width;++x) valid[size_t(y)*width+x]=std::isfinite(unproject(x,y).z);
+    }
     if(!precompute) return;
     const int sw=width*samples,sh=height*samples; rays.resize(size_t(sw)*sh);
     const double step=1.0/samples;
     for(int y=0;y<sh;++y) for(int x=0;x<sw;++x) {
         const double u=(x+.5)*step-.5,v=(y+.5)*step-.5;
         const Vec3 d=unproject(u,v);
-        const Vec3 dx=(unproject(u+.5*step,v)-unproject(u-.5*step,v));
-        const Vec3 dy=(unproject(u,v+.5*step)-unproject(u,v-.5*step));
+        Vec3 dx=(unproject(u+.5*step,v)-unproject(u-.5*step,v));
+        Vec3 dy=(unproject(u,v+.5*step)-unproject(u,v-.5*step));
+        if(kbcm && !std::isfinite(dx.z)) dx={};
+        if(kbcm && !std::isfinite(dy.z)) dy={};
         rays[size_t(y)*sw+x]={Float3(d),Float3(dx),Float3(dy)};
     }
 }
 Vec3 Camera::unproject(double u,double v) const {
+    if(kbcm) {
+        const double x=(u-cx)/fx,y=(v-cy)/fy,r=std::hypot(x,y);
+        if(r>kb_radius_max) return {NAN,NAN,NAN};
+        if(r<1e-14) return {0,0,1};
+        double lo=0,hi=kb_theta_max;
+        for(int i=0;i<48;++i) {double t=(lo+hi)*.5;
+            const double rd=kb_radius(t);
+            if(rd<r) lo=t;else hi=t;
+        }
+        double t=(lo+hi)*.5,a=std::sin(t)/r;return {x*a,y*a,std::cos(t)};
+    }
     const double x=(u-(seucm?eu:cx))/fx,y=(v-(seucm?ev:cy))/fy,r2=x*x+y*y;
     if(seucm) {
         const double z=(1-beta*alpha*alpha*r2)/(alpha*std::sqrt(1-(2*alpha-1)*beta*r2)+1-alpha);
@@ -40,6 +77,14 @@ Vec3 Camera::unproject(double u,double v) const {
     return normalized({l*x,l*y,l-xi});
 }
 std::array<double,2> Camera::project(Vec3 p) const {
+    if(kbcm) {
+        if(p.z<=0) return {NAN,NAN};
+        const double r=std::hypot(p.x,p.y),t=std::atan2(r,p.z);
+        if(t>kb_theta_max) return {NAN,NAN};
+        if(r<1e-14) return {cx,cy};
+        const double rd=kb_radius(t);
+        return {fx*rd*p.x/r+cx,fy*rd*p.y/r+cy};
+    }
     if(seucm) {
         p.x-=(eu-cx)/fx*p.z;
         p.y-=(ev-cy)/fy*p.z;

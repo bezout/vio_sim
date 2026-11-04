@@ -37,7 +37,7 @@ static void calibration(const Simulation& simulation,const fs::path& root) {
     const auto& c=simulation.config();const auto& rig=simulation.rig();const auto& camera=simulation.camera();
     auto f=text(root/"calibration.yaml");
     f<<"# All lengths in meters. T_BC maps camera points into the IMU/body frame.\n"
-      <<"camera_model: "<<(camera.seucm?"seucm":"unified")<<"\nresolution: ["<<c.width<<", "<<c.height<<"]\ncamera_rate_hz: "<<c.camera_hz<<"\nimu_rate_hz: "<<c.imu_hz;
+      <<"camera_model: "<<(camera.kbcm?"kbcm":(camera.seucm?"seucm":"unified"))<<"\nresolution: ["<<c.width<<", "<<c.height<<"]\ncamera_rate_hz: "<<c.camera_hz<<"\nimu_rate_hz: "<<c.imu_hz;
     if(c.camera_count==0) f<<"\nstereo_baseline_m: "<<c.baseline;
     else f<<"\ncamera_count: "<<rig.size();
     f<<"\ntime_offset_camera_imu_s: 0\nshutter: global_instantaneous\n";
@@ -45,11 +45,12 @@ static void calibration(const Simulation& simulation,const fs::path& root) {
         const auto& camera=simulation.camera(k);
         const auto& p=rig.BC[k];
         f<<"cam"<<k<<":\n  intrinsics: ["<<camera.fx<<", "<<camera.fy<<", "<<camera.cx<<", "<<camera.cy;
+        if(camera.kbcm) for(double coefficient:camera.distortion) f<<", "<<coefficient;
         if(camera.seucm) f<<", "<<camera.eu<<", "<<camera.ev<<", "<<camera.alpha<<", "<<camera.beta;
         f<<"]\n";
         f<<"  horizontal_fov_deg: "<<horizontal_fov(camera)<<"\n";
-        if(!camera.seucm) f<<"  xi: "<<c.xi<<"\n";
-        f<<"  distortion_model: none\n  T_BC:\n    R: [";
+        if(!camera.seucm && !camera.kbcm) f<<"  xi: "<<c.xi<<"\n";
+        f<<"  distortion_model: "<<(camera.kbcm?"kannala_brandt4":"none")<<"\n  T_BC:\n    R: [";
         for(int i=0;i<3;++i) { if(i) f<<", "; f<<'['<<p.R(i,0)<<", "<<p.R(i,1)<<", "<<p.R(i,2)<<']'; }
         f<<"]\n    t: ["; vec(f,p.p); f<<"]\n";
     }

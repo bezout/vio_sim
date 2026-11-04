@@ -69,6 +69,10 @@ install(DIRECTORY assets DESTINATION share/viosim)
 install(DIRECTORY examples DESTINATION share/viosim)
 
 if(BUILD_TESTING)
+  add_executable(test_viosim_kbcm test_kbcm.cpp)
+  target_link_libraries(test_viosim_kbcm PRIVATE viosim_core)
+  add_test(NAME viosim_kbcm COMMAND $<TARGET_FILE:test_viosim_kbcm>)
+  set_tests_properties(viosim_kbcm PROPERTIES LABELS "unit;viosim;geometry")
   add_executable(test_viosim_three_tags test_three_tags.cpp)
   target_link_libraries(test_viosim_three_tags PRIVATE viosim_core)
   add_test(NAME viosim_three_tags COMMAND $<TARGET_FILE:test_viosim_three_tags>

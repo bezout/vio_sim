@@ -166,9 +166,9 @@ void load_calibration(Config& c,const std::filesystem::path& path) {
     Config imported=c;
     int count=0;
     if(!(input>>count) || (count!=2 && count!=4 && count!=6))
-        throw std::invalid_argument("Calibration must contain two, four or six SEUCM cameras");
+        throw std::invalid_argument("Calibration must contain two, four or six cameras");
     imported.camera_count=count;
-    imported.camera_model="seucm";
+    imported.camera_model.clear();
     imported.camera_extrinsics.assign(size_t(count),CameraExtrinsic{});
     const auto expect=[&](const char* label) {
         std::string actual;
@@ -181,13 +181,18 @@ void load_calibration(Config& c,const std::filesystem::path& path) {
         for(double& x:camera.rotation) if(!(input>>x)) throw std::invalid_argument("Invalid calibration rotation");
         expect("T=");
         for(double& x:camera.translation) if(!(input>>x)) throw std::invalid_argument("Invalid calibration translation");
-        expect("SEUCM");
+        std::string model;
+        if(!(input>>model) || (model!="SEUCM" && model!="KBCM"))
+            throw std::invalid_argument("Expected SEUCM or KBCM camera model");
+        const std::string name=model=="KBCM"?"kbcm":"seucm";
+        if(index==0) imported.camera_model=name;
+        else if(imported.camera_model!=name) throw std::invalid_argument("Mixed camera models are unsupported");
         int width=0,height=0;
         if(!(input>>width>>height)) throw std::invalid_argument("Invalid calibration resolution");
         if(index==0) { imported.width=width;imported.height=height; }
         else if(width!=imported.width || height!=imported.height)
             throw std::invalid_argument("All cameras must have the same resolution");
-        for(double& x:camera.intrinsics) if(!(input>>x)) throw std::invalid_argument("Invalid SEUCM intrinsics");
+        for(double& x:camera.intrinsics) if(!(input>>x)) throw std::invalid_argument("Invalid camera intrinsics");
         camera.rotation_set=camera.translation_set=camera.intrinsics_set=true;
     }
     std::string suffix;
@@ -296,7 +301,7 @@ void validate_config(Config& c) {
     require(c.samples>=1 && c.samples<=4,"samples is the supersampling factor per axis: 1, 2, 3, or 4");
     require(int64_t(c.width)*c.height*c.samples*c.samples<=16000000,"Supersampled image exceeds 16 million rays");
     require(c.threads>=1 && c.threads<=256,"threads must be in [1,256]");
-    require(c.camera_model=="ucm" || c.camera_model=="seucm","camera_model must be ucm or seucm");
+    require(c.camera_model=="kbcm" || c.camera_model=="ucm" || c.camera_model=="seucm","camera_model must be ucm, seucm or kbcm");
     require(std::isfinite(c.alpha) && c.alpha>=0 && c.alpha<1 && std::isfinite(c.beta) && c.beta>0,"Invalid SEUCM alpha/beta");
     require(c.baseline>=0 && c.baseline<2 && c.xi>=0 && c.xi<=1 && c.fov_deg>=10 && c.fov_deg<180,"Invalid camera model (xi must be in [0,1], FOV in [10,180))");
     require(c.clearance>=0 && c.clearance<=10,"Invalid collision clearance");
@@ -308,6 +313,7 @@ void validate_config(Config& c) {
     require(c.texture_filter=="nearest" || c.texture_filter=="bilinear" || c.texture_filter=="mipmap","Invalid texture filter");
     require(c.renderer=="cpu" || c.renderer=="gpu" || c.renderer=="auto","renderer must be cpu, gpu, or auto");
     if(c.camera_count==0) {
+        require(c.camera_model!="kbcm","KBCM requires an explicit calibrated rig");
         require(c.camera_extrinsics.empty(),"camera_count is required when explicit camera extrinsics are configured");
     } else {
         require(c.camera_count==2 || c.camera_count==4 || c.camera_count==6,"camera_count must be 2, 4 or 6");
@@ -315,12 +321,13 @@ void validate_config(Config& c) {
         for(size_t index=0;index<c.camera_extrinsics.size();++index) {
             const auto& camera=c.camera_extrinsics[index];
             require(camera.rotation_set && camera.translation_set,"Every explicit camera needs rotation_BC and translation_BC");
+            require(c.camera_model!="kbcm" || camera.intrinsics_set,"KBCM requires per-camera intrinsics");
             if(camera.intrinsics_set) {
                 const auto& k=camera.intrinsics;
-                require(c.camera_model=="seucm","Explicit camera intrinsics require camera_model: seucm");
+                require(c.camera_model=="seucm" || c.camera_model=="kbcm","Unsupported explicit camera intrinsics");
                 require(std::all_of(k.begin(),k.end(),[](double x){return std::isfinite(x);}) &&
-                        k[0]>0 && k[1]>0 && k[6]>=0 && k[6]<1 && k[7]>0,
-                        "Invalid per-camera SEUCM intrinsics");
+                        k[0]>0 && k[1]>0 && (c.camera_model=="kbcm" || (k[6]>=0 && k[6]<1 && k[7]>0)),
+                        "Invalid per-camera intrinsics");
             }
             Mat3 R; R.a=camera.rotation; const Mat3 I=R.transpose()*R;
             double error=0; for(int row=0;row<3;++row) for(int col=0;col<3;++col) error=std::max(error,std::abs(I(row,col)-(row==col?1.0:0.0)));

@@ -78,6 +78,7 @@ Simulation::Simulation(Config config,const std::filesystem::path& executable)
     stats_=preflight(config_,scene_,rig_);
     if(config_.renderer!="cpu") {
         try {
+            if(config_.camera_model=="kbcm") throw std::runtime_error("KBCM rendering requires the CPU renderer");
             gpu_renderer_=std::make_shared<GpuRenderer>(cameras_,scene_,textures_,config_);
             renderer_backend_="gpu";
             renderer_note_=gpu_renderer_->device_name();

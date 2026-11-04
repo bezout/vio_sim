@@ -38,12 +38,12 @@ Scene / motion:
 
 Sensors:
   --width 640 --height 400 --camera-hz 50 --imu-hz 500
-  --camera-model seucm|ucm      Projection model (default seucm)
+  --camera-model seucm|ucm|kbcm      Projection model (default seucm)
   --alpha VALUE --beta VALUE    SEUCM parameters (defaults 4/9 and 1)
   --baseline 0.08 --fov-deg 120 --xi 0.8
   --right-yaw-deg 1 --right-roll-deg 0.6
   --camera-count 2|4|6         Enable explicit rig extrinsics (normally from YAML)
-  --calibration FILE          Import a calib_fisheyes.txt SEUCM rig (zero time shift)
+  --calibration FILE          Import a SEUCM or KBCM rig (zero time shift)
   --camN-intrinsics [8 values]  fx,fy,u0,v0,eu,ev,alpha,beta (SEUCM)
   --camN-rotation-bc [9 values] --camN-translation-bc [3 values]
   --image-noise SIGMA --extra-blur SIGMA --sensor-blur SIGMA

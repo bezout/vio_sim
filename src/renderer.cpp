@@ -11,6 +11,7 @@ Image8 render(const Camera& cam,const Scene& scene,const TextureBank& bank,const
         double sum=0;
         for(int sy=0;sy<ss;++sy) for(int sx=0;sx<ss;++sx) {
             const auto& ray=cam.rays[size_t(y*ss+sy)*sw+x*ss+sx];
+            if(cam.kbcm && !std::isfinite(ray.d.z)) continue;
             const Vec3 d=pose.R*Vec3(ray.d); const Hit hit=scene.trace(pose.p,d);
             if(hit.object<0) continue;
             const Material m=scene.material(hit); double intensity=m.value;
@@ -47,12 +48,15 @@ Image8 render(const Camera& cam,const Scene& scene,const TextureBank& bank,const
         if(cfg.image_noise>0) v+=cfg.image_noise*rng.normal();
         image.data[i]=uint8_t(std::clamp(std::round(v),0.0,255.0));
     }
+    if(cam.kbcm) for(size_t i=0;i<image.data.size();++i) if(!cam.valid[i]) image.data[i]=0;
     return image;
 }
 GeometryImage render_geometry(const Camera& cam,const Scene& scene,const Pose& pose) {
     GeometryImage g{std::vector<float>(size_t(cam.width)*cam.height),{cam.width,cam.height,std::vector<uint8_t>(size_t(cam.width)*cam.height)}};
     for(int y=0;y<cam.height;++y) for(int x=0;x<cam.width;++x) {
-        const auto h=scene.trace(pose.p,pose.R*cam.unproject(x,y)); const auto i=size_t(y)*cam.width+x;
+        const auto i=size_t(y)*cam.width+x;const auto ray=cam.unproject(x,y);
+        if(cam.kbcm && !std::isfinite(ray.z)) continue;
+        const auto h=scene.trace(pose.p,pose.R*ray);
         g.range[i]=h.object<0?0.0f:float(h.distance);
         g.surface_id.data[i]=h.object<0?0:uint8_t(1+6*h.object+h.face);
     }
