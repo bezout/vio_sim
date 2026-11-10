@@ -185,9 +185,9 @@ State state_at(double t,const Config& c,Vec3 anchor) {
         state.omega=basis.transpose()*state.omega;
         return state;
     };
-    if(c.trajectory=="three_tag_visits") {
+    if(c.trajectory=="three_tag_visits" || c.trajectory=="three_tag_mapping") {
         struct Node { double t,x,y,yaw; };
-        static const auto nodes=[] {
+        const auto make_nodes=[](bool mapping) {
             std::vector<Node> out{{0,-4.5,-2,0}};
             double time=0,heading=0;
             auto add=[&](double dt,double x,double y,double yaw) {
@@ -195,9 +195,16 @@ State state_at(double t,const Config& c,Vec3 anchor) {
             };
             for(int lap=0;lap<2;++lap) for(int tag=0;tag<3;++tag) {
                 const double x=-4.5+4.5*tag;
-                add(8,x,4.5,heading); // approach along the doorway axis
-                add(3,x,4.5,heading); // observe the tag
-                add(4,x,4.5,heading+180);
+                const double near_y=mapping?5.3:4.5;
+                add(8,x,near_y,heading); // approach along the doorway axis
+                if(mapping) {
+                    // Keep facing the fixed tags while translating close to them.
+                    // A stationary visit need not create new SLAM keyframes.
+                    add(3,x-.5,near_y,heading);
+                    add(5,x+.5,near_y,heading);
+                    add(3,x,near_y,heading);
+                } else add(3,x,near_y,heading);
+                add(4,x,near_y,heading+180);
                 add(8,x,-2,heading+180);
                 if(lap==1 && tag==2) { add(2,x,-2,heading+180); break; }
                 const bool return_to_first=tag==2;
@@ -208,8 +215,10 @@ State state_at(double t,const Config& c,Vec3 anchor) {
                 if(return_to_first) heading+=360;
             }
             return out;
-        }();
-        // period denotes the duration of the complete two-tour tape (196 s).
+        };
+        static const auto visits=make_nodes(false),mapping=make_nodes(true);
+        const auto& nodes=c.trajectory=="three_tag_mapping"?mapping:visits;
+        // period denotes the duration of the complete two-tour tape.
         const double rate=nodes.back().t/c.period;
         const double clock=std::max(0.0,(t-c.warmup)*rate);
         size_t i=0; while(i+1<nodes.size() && clock>nodes[i+1].t) ++i;

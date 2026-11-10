@@ -11,7 +11,7 @@
 
 namespace vio {
 const std::vector<std::string>& scene_names() { static const std::vector<std::string> v={"three_tag_rooms","office","office_tag","office_tag_near","corridor","warehouse","lab_room","multilevel","multilevel_tables","flat_tables"}; return v; }
-const std::vector<std::string>& trajectory_names() { static const std::vector<std::string> v={"three_tag_visits","figure8","figure8_forward","ellipse","back_and_forth","slow_forward","straight","pure_rotation","static","random_long","multilevel_walk","tables_walk"}; return v; }
+const std::vector<std::string>& trajectory_names() { static const std::vector<std::string> v={"three_tag_visits","three_tag_mapping","figure8","figure8_forward","ellipse","back_and_forth","slow_forward","straight","pure_rotation","static","random_long","multilevel_walk","tables_walk"}; return v; }
 const std::vector<std::string>& preset_names() {
     static const auto names=[] {
         std::vector<std::string> result={"office-controller","office-bias-validation","corridor-10m","warehouse-scanner","lab-room-scanner"};

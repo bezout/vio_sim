@@ -9,7 +9,7 @@ int main(int argc,char** argv) {
         vio::Config c;vio::load_config(c,argv[1]);vio::validate_config(c);
         const auto scene=vio::make_scene(c.scene);const vio::Rig rig(c);const vio::Camera camera(c,false);
         const auto stats=vio::preflight(c,scene,rig);
-        std::vector<int> visits;int last=0;size_t stereo_frames=0;size_t paired_visits[2]={0,0};
+        std::vector<int> visits;int last=0;size_t stereo_frames=0,lateral_frames=0;size_t paired_visits[2]={0,0};
         for(double t=0;t<=c.duration;t+=.05) {
             const auto s=vio::state_at(t,c,scene.anchor);std::set<int> visible;
             for(int id=1;id<=4;++id) {
@@ -40,10 +40,16 @@ int main(int argc,char** argv) {
             const auto d=a.R.transpose()*b.R;
             const vio::Vec3 w{d(2,1)-d(1,2),d(0,2)-d(2,0),d(1,0)-d(0,1)};
             if(vio::norm(w/(4*dt)-s.omega)>1e-5) throw std::runtime_error("IMU angular velocity inconsistent");
-            if(vio::norm(s.v)>1e-6 && vio::dot(vio::normalized(s.v),s.R*rig.BC[0].R*vio::Vec3{0,0,1})<.999)
+            if(c.trajectory=="three_tag_mapping" && s.p.y>5 && std::abs(s.v.x)>1e-6) {
+                ++lateral_frames;
+                if(vio::dot(s.R*rig.BC[0].R*vio::Vec3{0,0,1},vio::Vec3{0,1,0})<.999)
+                    throw std::runtime_error("Lateral scan does not face the tag wall");
+            }
+            if(c.trajectory!="three_tag_mapping" && vio::norm(s.v)>1e-6 && vio::dot(vio::normalized(s.v),s.R*rig.BC[0].R*vio::Vec3{0,0,1})<.999)
                 throw std::runtime_error("Camera does not face travel direction");
         }
         if(visits!=std::vector<int>{1,2,3,1,2,3}||stereo_frames==0||paired_visits[0]==0||paired_visits[1]==0) throw std::runtime_error("Wrong visit sequence");
-        std::cout<<"Collision preflight, cross-room occlusion, simultaneous IDs 2+4 on both tours, stereo visits, tangent-facing motion and IMU derivatives passed; distance="<<stats.distance<<" m\n";
+        if(c.trajectory=="three_tag_mapping" && lateral_frames==0) throw std::runtime_error("Missing lateral tag scans");
+        std::cout<<"Collision preflight, cross-room occlusion, simultaneous IDs 2+4 on both tours, stereo visits and IMU derivatives passed; distance="<<stats.distance<<" m, lateral_frames="<<lateral_frames<<"\n";
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }
