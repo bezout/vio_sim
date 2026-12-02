@@ -174,9 +174,14 @@ void generate(Config c,const fs::path& executable) {
     fs::create_directories(root); { auto f=text(root/".incomplete"); f<<"Generation is not complete.\n"; }
     for(size_t k=0;k<rig.size();++k) fs::create_directories(root/("cam"+std::to_string(k))/"data");
     fs::create_directories(root/"debug");
-    if(c.depth_every>0) for(size_t k=0;k<rig.size();++k) {
-        fs::create_directories(root/"debug"/("cam"+std::to_string(k)+"_range"));
-        fs::create_directories(root/"debug"/("cam"+std::to_string(k)+"_surface_id"));
+    std::vector<GeometryRenderer> depth_renderers;
+    if(c.depth_every>0) {
+        depth_renderers.reserve(rig.size());
+        for(size_t k=0;k<rig.size();++k) {
+            depth_renderers.emplace_back(simulation.camera(k));
+            fs::create_directories(root/"debug"/("cam"+std::to_string(k)+"_range"));
+            fs::create_directories(root/"debug"/("cam"+std::to_string(k)+"_surface_id"));
+        }
     }
     { auto f=text(root/"config_used.yaml"); f<<dump_config(c); }
     size_t motion_primitive_count=0;
@@ -228,7 +233,7 @@ void generate(Config c,const fs::path& executable) {
                     fs::rename(temp,target);
                     for(size_t j=0;j<indices.size();++j) if(i==indices[j]) previews[rig.size()*j+k]=image;
                     if(c.depth_every>0 && i%c.depth_every==0) {
-                        const auto g=render_geometry(simulation.camera(k),scene,pose);
+                        const auto g=depth_renderers[k].render_geometry(scene,pose);
                         write_pfm(root/"debug"/("cam"+std::to_string(k)+"_range")/(ns+".pfm"),c.width,c.height,g.range);
                         write_png(root/"debug"/("cam"+std::to_string(k)+"_surface_id")/(ns+".png"),g.surface_id,c.png_compression);
                     }

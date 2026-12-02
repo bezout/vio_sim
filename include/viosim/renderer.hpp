@@ -4,5 +4,22 @@
 namespace vio {
 struct GeometryImage { std::vector<float> range; Image8 surface_id; };
 Image8 render(const Camera&,const Scene&,const TextureBank&,const Pose&,const Config&,uint64_t seed);
+
+class GeometryRenderer {
+public:
+    explicit GeometryRenderer(const Camera&);
+    GeometryImage render_geometry(const Scene&,const Pose&) const;
+    std::vector<float> render_depth(const Scene&,const Pose&) const;
+
+private:
+    template<typename Store>
+    void trace(const Scene&,const Pose&,Store) const;
+
+    int width_,height_;
+    std::vector<Vec3> rays_;
+};
+
 GeometryImage render_geometry(const Camera&,const Scene&,const Pose&);
+// Optical-axis depth in metres, with zero for missing or rear-facing samples.
+std::vector<float> render_depth(const Camera&,const Scene&,const Pose&);
 } // namespace vio

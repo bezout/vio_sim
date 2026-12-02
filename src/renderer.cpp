@@ -51,15 +51,40 @@ Image8 render(const Camera& cam,const Scene& scene,const TextureBank& bank,const
     if(cam.kbcm) for(size_t i=0;i<image.data.size();++i) if(!cam.valid[i]) image.data[i]=0;
     return image;
 }
-GeometryImage render_geometry(const Camera& cam,const Scene& scene,const Pose& pose) {
-    GeometryImage g{std::vector<float>(size_t(cam.width)*cam.height),{cam.width,cam.height,std::vector<uint8_t>(size_t(cam.width)*cam.height)}};
-    for(int y=0;y<cam.height;++y) for(int x=0;x<cam.width;++x) {
-        const auto i=size_t(y)*cam.width+x;const auto ray=cam.unproject(x,y);
-        if(cam.kbcm && !std::isfinite(ray.z)) continue;
+GeometryRenderer::GeometryRenderer(const Camera& camera)
+    : width_(camera.width),height_(camera.height) {
+    rays_.reserve(size_t(width_)*height_);
+    for(int y=0;y<height_;++y) for(int x=0;x<width_;++x)
+        rays_.push_back(camera.unproject(x,y));
+}
+template<typename Store>
+void GeometryRenderer::trace(const Scene& scene,const Pose& pose,Store store) const {
+    for(size_t i=0;i<rays_.size();++i) {
+        const auto& ray=rays_[i];
+        if(!std::isfinite(ray.z)) continue;
         const auto h=scene.trace(pose.p,pose.R*ray);
-        g.range[i]=h.object<0?0.0f:float(h.distance);
-        g.surface_id.data[i]=h.object<0?0:uint8_t(1+6*h.object+h.face);
+        if(h.object>=0) store(i,ray,h);
     }
+}
+GeometryImage GeometryRenderer::render_geometry(const Scene& scene,const Pose& pose) const {
+    GeometryImage g{std::vector<float>(rays_.size()),{width_,height_,std::vector<uint8_t>(rays_.size())}};
+    trace(scene,pose,[&](size_t i,const Vec3&,const Hit& hit) {
+        g.range[i]=float(hit.distance);
+        g.surface_id.data[i]=uint8_t(1+6*hit.object+hit.face);
+    });
     return g;
+}
+std::vector<float> GeometryRenderer::render_depth(const Scene& scene,const Pose& pose) const {
+    std::vector<float> depth(rays_.size());
+    trace(scene,pose,[&](size_t i,const Vec3& ray,const Hit& hit) {
+        if(ray.z>0) depth[i]=float(hit.distance*ray.z);
+    });
+    return depth;
+}
+GeometryImage render_geometry(const Camera& cam,const Scene& scene,const Pose& pose) {
+    return GeometryRenderer(cam).render_geometry(scene,pose);
+}
+std::vector<float> render_depth(const Camera& cam,const Scene& scene,const Pose& pose) {
+    return GeometryRenderer(cam).render_depth(scene,pose);
 }
 } // namespace vio
