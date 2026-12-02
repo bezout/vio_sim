@@ -185,8 +185,8 @@ State state_at(double t,const Config& c,Vec3 anchor) {
         state.omega=basis.transpose()*state.omega;
         return state;
     };
-    if(c.trajectory=="three_tag_visits" || c.trajectory=="three_tag_mapping") {
-        struct Node { double t,x,y,yaw; };
+    if(c.trajectory=="three_tag_visits" || c.trajectory=="three_tag_mapping" || c.trajectory=="three_room_scan") {
+        struct Node { double t,x,y,yaw,tilt=0; };
         const auto make_nodes=[](bool mapping) {
             std::vector<Node> out{{0,-4.5,-2,0}};
             double time=0,heading=0;
@@ -217,8 +217,37 @@ State state_at(double t,const Config& c,Vec3 anchor) {
             return out;
         };
         static const auto visits=make_nodes(false),mapping=make_nodes(true);
-        const auto& nodes=c.trajectory=="three_tag_mapping"?mapping:visits;
-        // period denotes the duration of the complete two-tour tape.
+        static const auto scan=[] {
+            std::vector<Node> out{{0,-4.5,-2,0}};
+            auto add=[&](double dt,double x,double y,double yaw,double tilt) {
+                out.push_back({out.back().t+dt,x,y,yaw,tilt});
+            };
+            double heading=0;
+            for(double x:{-4.5,0.,4.5}) {
+                // Stay centred in the doorway and sweep in translation inside each room.
+                add(8,x,3.4,heading,-12);
+                add(5,x+.85,5.3,heading+70,-18);
+                add(5,x+.75,4.5,heading+145,22);
+                add(5,x-.75,3.8,heading+220,-22);
+                add(5,x-.85,5.1,heading+290,25);
+                add(5,x,5,heading+360,-8);
+                add(8,x,3.2,heading+540,-12);
+                add(8,x,-2,heading+540,-10);
+                if(x<4.5) {
+                    add(3,x,-2,heading+450,8);
+                    add(7,x+4.5,-2,heading+450,-16);
+                    add(3,x+4.5,-2,heading+360,8);
+                    heading+=360;
+                }
+            }
+            // Return through the aisle with the opposite heading to close the loop.
+            add(3,4.5,-2,heading+630,12);
+            add(11,-4.5,-2,heading+630,24);
+            add(4,-4.5,-2,heading+720,0);
+            return out;
+        }();
+        const auto& nodes=c.trajectory=="three_room_scan"?scan:c.trajectory=="three_tag_mapping"?mapping:visits;
+        // period denotes the duration of the complete route.
         const double rate=nodes.back().t/c.period;
         const double clock=std::max(0.0,(t-c.warmup)*rate);
         size_t i=0; while(i+1<nodes.size() && clock>nodes[i+1].t) ++i;
@@ -230,8 +259,12 @@ State state_at(double t,const Config& c,Vec3 anchor) {
         } else if(clock>=b.t) blend=Jet(1);
         const Jet x=Jet(a.x)+Jet(b.x-a.x)*blend,y=Jet(a.y)+Jet(b.y-a.y)*blend;
         const Jet yaw=Jet(radians(a.yaw))+Jet(radians(b.yaw-a.yaw))*blend;
+        const Jet tilt=Jet(radians(a.tilt))+Jet(radians(b.tilt-a.tilt))*blend;
         State state;state.p={x.v,y.v,1.5};state.v={x.d,y.d,0};state.a={x.dd,y.dd,0};
-        state.R=rz(-yaw.v);state.omega={0,0,-yaw.d};return in_imu_frame(state);
+        const Mat3 tilt_rotation=rx(tilt.v);
+        state.R=rz(-yaw.v)*tilt_rotation;
+        state.omega=tilt_rotation.transpose()*Vec3{0,0,-yaw.d}+Vec3{tilt.d,0,0};
+        return in_imu_frame(state);
     }
     if(c.trajectory=="multilevel_walk" || c.trajectory=="tables_walk") {
         struct Node { double time,x,y,z,yaw; };

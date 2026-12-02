@@ -11,10 +11,10 @@
 
 namespace vio {
 const std::vector<std::string>& scene_names() { static const std::vector<std::string> v={"three_tag_rooms","office","office_tag","office_tag_near","corridor","warehouse","lab_room","multilevel","multilevel_tables","flat_tables"}; return v; }
-const std::vector<std::string>& trajectory_names() { static const std::vector<std::string> v={"three_tag_visits","three_tag_mapping","figure8","figure8_forward","ellipse","back_and_forth","slow_forward","straight","pure_rotation","static","random_long","multilevel_walk","tables_walk"}; return v; }
+const std::vector<std::string>& trajectory_names() { static const std::vector<std::string> v={"three_tag_visits","three_tag_mapping","three_room_scan","figure8","figure8_forward","ellipse","back_and_forth","slow_forward","straight","pure_rotation","static","random_long","multilevel_walk","tables_walk"}; return v; }
 const std::vector<std::string>& preset_names() {
     static const auto names=[] {
-        std::vector<std::string> result={"office-controller","office-bias-validation","corridor-10m","warehouse-scanner","lab-room-scanner"};
+        std::vector<std::string> result={"office-controller","office-bias-validation","office-tof","rooms-tof","corridor-10m","warehouse-scanner","lab-room-scanner"};
         for(const auto& preset:benchmark_presets()) result.push_back(preset.name);
         return result;
     }();
@@ -35,6 +35,34 @@ static Config generator_preset(const std::string& scene,const std::string& motio
 }
 Config preset_config(const std::string& name) {
     if(name=="office-controller") return generator_preset("office","controller","easy");
+    if(name=="office-tof") {
+        Config config;
+        config.duration=12;
+        config.camera_hz=25;
+        config.baseline=.10;
+        config.fov_deg=100;
+        config.alpha=0;
+        config.samples=1;
+        config.threads=8;
+        config.depth_every=2;
+        config.start_ns=10000000000LL;
+        return config;
+    }
+    if(name=="rooms-tof") {
+        Config config;
+        config.scene="three_tag_rooms";
+        config.trajectory="three_room_scan";
+        config.difficulty="ideal";
+        config.period=151;
+        config.warmup=2;
+        config.duration=config.warmup+config.period+1;
+        config.camera_hz=25;
+        config.baseline=.12;
+        config.samples=1;
+        config.threads=8;
+        config.depth_every=3;
+        return config;
+    }
     if(name=="office-bias-validation") {
         Config config=generator_preset("office","controller","ideal");
         config.duration=30;
@@ -238,8 +266,8 @@ int64_t sample_count(double duration,double rate) { return int64_t(std::ceil(dur
 int64_t timestamp(int64_t start,int64_t i,double rate) { return start+std::llround(double(i)*1e9/rate); }
 void validate_config(Config& c) {
     auto require=[](bool b,const std::string& msg) { if(!b) throw std::invalid_argument(msg); };
-    require(c.trajectory!="three_tag_visits" || c.scene=="three_tag_rooms",
-            "three_tag_visits requires scene three_tag_rooms");
+    require((c.trajectory!="three_tag_visits" && c.trajectory!="three_room_scan") || c.scene=="three_tag_rooms",
+            "The room visit and scan trajectories require scene three_tag_rooms");
     require(std::find(scene_names().begin(),scene_names().end(),c.scene)!=scene_names().end(),"Unknown scene");
     require(std::find(trajectory_names().begin(),trajectory_names().end(),c.trajectory)!=trajectory_names().end(),"Unknown trajectory");
     require(c.imu_frame=="camera" || c.imu_frame=="legacy_z_up","imu_frame must be camera or legacy_z_up");
