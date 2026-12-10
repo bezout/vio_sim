@@ -1,5 +1,8 @@
 #include "viosim/gpu_renderer.hpp"
+#include "viosim/datta_office.hpp"
 #include "postprocess_shader.hpp"
+#include "mesh_shader.hpp"
+#include "viosim/mesh_scene.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -23,12 +26,14 @@ namespace vio {
 #ifdef VIOSIM_HAVE_EGL_OPENGL
 namespace {
 
-const char* compute_shader=R"GLSL(#version 430
+const char* compute_preamble=R"GLSL(#version 430
 layout(local_size_x=8,local_size_y=8,local_size_z=1) in;
 layout(r32f,binding=0) uniform writeonly image2DArray output_image;
 layout(binding=0) uniform sampler2DArray textures_image;
+#ifndef TRIANGLE_MESH
 layout(std430,binding=6) readonly buffer BoxBuffer { vec4 boxes[]; };
 layout(std430,binding=7) readonly buffer MaterialBuffer { vec4 materials[]; };
+#endif
 // Separate buffers keep each camera below GL_MAX_SHADER_STORAGE_BLOCK_SIZE.
 // Six ray buffers plus scene data use the eight guaranteed compute SSBO slots.
 layout(std430,binding=0) buffer RayBuffer0 { vec4 cached_rays0[]; };
@@ -42,8 +47,9 @@ uniform int ray_mode;
 
 uniform int camera_seucm[6],camera_indices[6];
 uniform float camera_alpha[6],camera_beta[6];
-uniform int image_width,image_height,sample_count,camera_count,box_count,decal_count;
-uniform int texture_filter,distance_shading,lab_scene,lab_reflections;
+uniform int office_room_light,office_first_window;
+uniform int image_width,image_height,sample_count,camera_count,box_count,boxes_per_group,decal_count;
+uniform int texture_filter,distance_shading,lab_scene,lab_reflections,upright_box_photos;
 uniform float camera_fx[6],camera_fy[6],camera_cx[6],camera_cy[6],camera_eu[6],camera_ev[6],camera_xi[6],lab_vignette;
 uniform vec3 room_lo,room_hi;
 uniform vec3 pose_p[6],pose_r0[6],pose_r1[6],pose_r2[6];
@@ -82,6 +88,7 @@ void store_ray(int k,int index,vec3 ray) {
     else cached_rays5[index]=vec4(ray,0);
 }
 
+#ifndef TRIANGLE_MESH
 bool intersect_box(vec3 lo,vec3 hi,vec3 origin,vec3 ray,
                    out float near_t,out float far_t,out int near_face,out int far_face) {
     near_t=-1e30; far_t=1e30; near_face=-1; far_face=-1;
@@ -108,6 +115,96 @@ vec2 surface_uv(vec3 point,int face) {
     return point.xy;
 }
 
+// Shape codes are the values of BoxShape in scene.hpp.
+const int cuboid=0,ellipsoid=1,elliptic_cylinder=2,capsule=3,box_stride=6;
+bool radial_interval(vec3 offset,vec3 direction,float radius2,out vec2 interval) {
+    float speed2=dot(direction,direction);
+    if(speed2==0.0) return false;
+    float middle=-dot(offset,direction)/speed2;
+    vec3 closest=offset+direction*middle;
+    float chord2=radius2-dot(closest,closest);
+    if(chord2 < -1e-6*radius2) return false;
+    float half_chord=sqrt(max(0.0,chord2)/speed2);
+    interval=vec2(middle-half_chord,middle+half_chord);
+    return true;
+}
+
+bool intersect_capsule(int base,vec3 origin,vec3 ray,out float near_t,out float far_t) {
+    vec3 start=boxes[base+4].xyz,end=boxes[base+5].xyz;
+    float radius=boxes[base+4].w;
+    float radius2=radius*radius;
+    near_t=1e30;far_t=-1e30;
+    vec2 interval;
+    for(int cap=0;cap<2;++cap) {
+        if(radial_interval(origin-(cap==0?start:end),ray,radius2,interval)) {
+            near_t=min(near_t,interval.x);
+            far_t=max(far_t,interval.y);
+        }
+    }
+    vec3 segment=end-start,offset=origin-start;
+    float length2=dot(segment,segment);
+    if(length2>0.0) {
+        float axial=dot(offset,segment)/length2,rate=dot(ray,segment)/length2;
+        if(radial_interval(offset-segment*axial,ray-segment*rate,radius2,interval)) {
+            for(int i=0;i<2;++i) {
+                float t=interval[i],position=axial+t*rate;
+                if(position>=0.0 && position<=1.0) {
+                    near_t=min(near_t,t);
+                    far_t=max(far_t,t);
+                }
+            }
+        }
+    }
+    return far_t>1e-7;
+}
+bool intersect_object(int object,vec3 origin,vec3 ray,out float near_t,out float far_t,out int nf,out int ff) {
+    int base=box_stride*object;
+    vec3 lo=boxes[base].xyz,hi=boxes[base+1].xyz;
+    if(!intersect_box(lo,hi,origin,ray,near_t,far_t,nf,ff)) return false;
+    int shape=int(boxes[base].w);
+    if(shape==cuboid) return true;
+    if(shape==capsule) {
+        nf=-1;ff=-1;
+        return intersect_capsule(base,origin,ray,near_t,far_t);
+    }
+    vec3 radius=.5*(hi-lo);
+    vec3 p=(origin-.5*(lo+hi))/radius,d=ray/radius;
+    if(shape==elliptic_cylinder) { p.z=0.0; d.z=0.0; }
+    if(dot(d,d)==0.0) return dot(p,p)<=1.0;
+    vec2 interval;
+    if(!radial_interval(p,d,1.0,interval)) return false;
+    float enter=interval.x,exit_t=interval.y;
+    if(shape==ellipsoid || enter>near_t) { near_t=enter; nf=-1; }
+    else if(nf<4) nf=-1;
+    if(shape==ellipsoid || exit_t<far_t) { far_t=exit_t; ff=-1; }
+    else if(ff<4) ff=-1;
+    return near_t<=far_t && far_t>1e-7;
+}
+
+vec3 surface_normal(int object_index,int face,vec3 point) {
+    if(object_index>0) {
+        int base=box_stride*(object_index-1);
+        int shape=int(boxes[base].w);
+        if(shape==capsule) {
+            vec3 segment=boxes[base+5].xyz-boxes[base+4].xyz,offset=point-boxes[base+4].xyz;
+            float length2=dot(segment,segment);
+            float position=length2>0.0 ? clamp(dot(offset,segment)/length2,0.0,1.0) : 0.0;
+            return normalize(offset-segment*position);
+        }
+        if(shape==ellipsoid || (shape==elliptic_cylinder && face<4)) {
+            vec3 lo=boxes[base].xyz,hi=boxes[base+1].xyz,radius=.5*(hi-lo);
+            vec3 n=(point-.5*(lo+hi))/(radius*radius);
+            if(shape==elliptic_cylinder) n.z=0.0;
+            return normalize(n);
+        }
+    }
+    vec3 n=vec3(0);
+    n[face/2]=face%2!=0 ? 1.0 : -1.0;
+    return object_index==0 ? -n : n;
+}
+
+#endif
+
 float texture_value(int texture_index,vec2 uv,float lod,bool repeat_texture) {
     ivec2 dimensions=textureSize(textures_image,0).xy;
     if(texture_filter==0) {
@@ -117,6 +214,27 @@ float texture_value(int texture_index,vec2 uv,float lod,bool repeat_texture) {
     }
     vec2 p=repeat_texture?fract(uv):clamp(uv,0.5/vec2(dimensions),1.0-0.5/vec2(dimensions));
     return textureLod(textures_image,vec3(p,float(texture_index)),lod).r;
+}
+
+)GLSL";
+
+const char* compute_body=R"GLSL(
+#ifndef TRIANGLE_MESH
+float office_radiance(int object_index,int face,vec3 point,float albedo,int texture_index) {
+    if(object_index==0) {
+        if(texture_index==office_first_window || texture_index==office_first_window+1 ||
+           (face==5 && texture_index<0 && albedo>245.0)) return albedo;
+        vec3 unit=(point-room_lo)/(room_hi-room_lo);
+        vec2 face_uv=face<2?unit.yz:(face<4?unit.xz:unit.yx);
+        vec2 atlas_uv=(vec2(face%2,face/2)+.01+.98*face_uv)/vec2(2.0,3.0);
+        return albedo*textureLod(textures_image,vec3(atlas_uv,float(office_room_light)),0.0).r/220.0;
+    }
+    vec3 n=surface_normal(object_index,face,point);
+    float d0=point.y-room_lo.y,d1=room_hi.y-point.y;
+    float front=1.0/(1.0+.10*d0*d0),rear=1.0/(1.0+.10*d1*d1);
+    float gain=.91+.145*n.z-.033*n.x+.032*(front+rear)
+               +.11*(max(-n.y,0.0)*front+max(n.y,0.0)*rear)-.035/(1.0+6.0*(point.z-room_lo.z));
+    return albedo*gain;
 }
 
 float lab_radiance(int object_index,int face,vec3 point,vec3 eye,float albedo) {
@@ -144,6 +262,8 @@ float lab_radiance(int object_index,int face,vec3 point,vec3 eye,float albedo) {
     return value;
 }
 
+#endif
+
 void main() {
     ivec3 output_pixel=ivec3(gl_GlobalInvocationID);
     if(output_pixel.x>=image_width || output_pixel.y>=image_height || output_pixel.z>=camera_count) return;
@@ -154,7 +274,11 @@ void main() {
         float step_size=1.0/float(sample_count);
         float u=(float(output_pixel.x*sample_count+sx)+0.5)*step_size-0.5;
         float v=(float(output_pixel.y*sample_count+sy)+0.5)*step_size-0.5;
+#ifdef TRIANGLE_MESH
+        int stride=1;
+#else
         int stride=texture_filter==2?3:1;
+#endif
         int ray_index=((output_pixel.y*sample_count+sy)*(image_width*sample_count)+output_pixel.x*sample_count+sx)*stride;
         vec3 local_ray,local_dx=vec3(0),local_dy=vec3(0);
         if(ray_mode==2) {
@@ -164,26 +288,46 @@ void main() {
         }
         if(ray_mode==1) {
             store_ray(calibration,ray_index,local_ray);
+#ifndef TRIANGLE_MESH
             if(texture_filter==2) {
                 store_ray(calibration,ray_index+1,camera_ray(calibration,u+0.5*step_size,v)-camera_ray(calibration,u-0.5*step_size,v));
                 store_ray(calibration,ray_index+2,camera_ray(calibration,u,v+0.5*step_size)-camera_ray(calibration,u,v-0.5*step_size));
             }
+#endif
             continue;
         }
         vec3 ray=rotate_camera(camera,local_ray),origin=pose_p[camera];
+#ifdef TRIANGLE_MESH
+        total+=mesh_radiance(origin,ray);
+#else
         float best=1e30,near_t,far_t; int object_index=-1,face=-1,near_face,far_face;
         if(intersect_box(room_lo,room_hi,origin,ray,near_t,far_t,near_face,far_face)) {
             best=far_t; object_index=0; face=far_face;
         }
-        for(int object=0;object<box_count;++object) {
-            vec3 lo=boxes[4*object].xyz,hi=boxes[4*object+1].xyz;
-            if(intersect_box(lo,hi,origin,ray,near_t,far_t,near_face,far_face)) {
-                bool outside=near_t>1e-7; float hit_t=outside?near_t:far_t;
-                if(hit_t<best) { best=hit_t;object_index=object+1;face=outside?near_face:far_face; }
+        int group_size=boxes_per_group==0 ? max(box_count,1) : boxes_per_group;
+        for(int first=0,group=0;first<box_count;first+=group_size,++group) {
+            if(boxes_per_group!=0) {
+                int base=box_stride*box_count+2*group;
+                if(!intersect_box(boxes[base].xyz,boxes[base+1].xyz,origin,ray,near_t,far_t,near_face,far_face))
+                    continue;
+            }
+            int last=min(first+group_size,box_count);
+            for(int object=first;object<last;++object) {
+                if(intersect_object(object,origin,ray,near_t,far_t,near_face,far_face)) {
+                    bool outside=near_t>1e-7; float hit_t=outside?near_t:far_t;
+                    if(hit_t<best) { best=hit_t;object_index=object+1;face=outside?near_face:far_face; }
+                }
             }
         }
         if(object_index<0) continue;
-        vec3 point=origin+ray*best; vec2 uv=surface_uv(point,face);
+        vec3 point=origin+ray*best;
+        if(face<0) {
+            vec3 n=surface_normal(object_index,face,point);
+            int axis=abs(n.y)>abs(n.x)?1:0;
+            if(abs(n.z)>abs(n[axis])) axis=2;
+            face=2*axis+(n[axis]>0.0?1:0);
+        }
+        vec2 uv=surface_uv(point,face);
         float value=160.0,us=1.0,vs=1.0,uo=0.0,vo=0.0;
         int texture_index=-1; bool repeat_texture=true;
         if(object_index==0) {
@@ -199,10 +343,14 @@ void main() {
                 }
             }
         } else {
-            int box_index=4*(object_index-1);
+            int box_index=box_stride*(object_index-1);
             vec3 lo=boxes[box_index].xyz,hi=boxes[box_index+1].xyz;
             int axis=face/2,a=axis==0?1:0,b=axis==2?1:2;
             us=1.0/(hi[a]-lo[a]);vs=1.0/(hi[b]-lo[b]);uo=-lo[a]*us;vo=-lo[b]*vs;
+            if(upright_box_photos!=0 && face<4) {
+                vs=-vs;vo=1.0-vo;
+                if(face==0 || face==3) { us=-us;uo=1.0-uo; }
+            }
             float override_texture=boxes[box_index+2+face/4][face%4];
             texture_index=int(override_texture>=0.0?override_texture:boxes[box_index+1].w);repeat_texture=false;
         }
@@ -230,18 +378,22 @@ void main() {
             }
             value=texture_value(texture_index,uv*vec2(us,vs)+vec2(uo,vo),lod,repeat_texture);
         }
+        if(office_room_light>=0) value=office_radiance(object_index,face,point,value,texture_index);
         if(lab_scene!=0) value=lab_radiance(object_index,face,point,origin,value);
         if(distance_shading!=0) value*=clamp(1.0-0.02*best,0.75,1.0);
         total+=value;
+#endif
     }
     if(ray_mode==1) return;
     float vignette=1.0;
+#ifndef TRIANGLE_MESH
     if(lab_scene!=0 && lab_vignette>0.0) {
         float cx=camera_cx[calibration],cy=camera_cy[calibration];
         float dx=float(output_pixel.x)-cx,dy=float(output_pixel.y)-cy;
         float r2=(dx*dx+dy*dy)/(cx*cx+cy*cy);
         vignette=clamp(1.0-lab_vignette*r2,.05,1.0);
     }
+#endif
     imageStore(output_image,output_pixel,vec4(total/float(sample_count*sample_count)*vignette,0,0,1));
 }
 )GLSL";
@@ -281,10 +433,13 @@ Image8 finish_image(std::vector<float> values,const Config& config,uint64_t seed
 
 struct GpuRenderer::Impl {
     EGLDisplay display=EGL_NO_DISPLAY; EGLContext context=EGL_NO_CONTEXT; EGLSurface surface=EGL_NO_SURFACE;
-    GLuint program=0,texture_array=0,output_texture=0,box_buffer=0,material_buffer=0;
+    GLuint program=0,texture_array=0,output_texture=0;
+    // The box shader stores geometry and materials. The mesh shader stores
+    // BVH nodes and triangle data in the same two binding slots.
+    std::array<GLuint,2> scene_buffers{};
     GLuint post_program=0,blur_texture=0,byte_texture=0,kernel_buffer=0;
     GLint post_pass=-1,post_seeds=-1;
-    Config config; std::string name; int boxes_count=0,decals_count=0,output_layers=2;
+    Config config; std::string name; int boxes_count=0,boxes_per_group=0,decals_count=0,output_layers=2;
     GLint camera_count_location=-1,pose_p_location=-1,pose_r0_location=-1,pose_r1_location=-1,pose_r2_location=-1;
     std::array<GLint,6> camera_indices_location{};
     size_t calibration_count=1;
@@ -297,6 +452,7 @@ struct GpuRenderer::Impl {
     std::array<double,6> profile_sum{},profile_max{};
     std::array<GLuint,6> ray_buffers{};
     size_t ray_bytes=0;
+    const bool mesh_scene;
     double ray_init_ms=0;
     static double ms(Clock::time_point a,Clock::time_point b) {
         return std::chrono::duration<double,std::milli>(b-a).count();
@@ -331,7 +487,7 @@ struct GpuRenderer::Impl {
     PFNGLFINISHPROC Finish{};
     PFNGLUNIFORM2UIVPROC Uniform2uiv{};
 
-    Impl(const std::vector<Camera>& cameras,const Scene& scene,const TextureBank& textures,const Config& config_):config(config_),calibration_count(cameras.size()) {
+    Impl(const std::vector<Camera>& cameras,const Scene& scene,const TextureBank& textures,const Config& config_):config(config_),calibration_count(cameras.size()),mesh_scene(bool(scene.mesh)) {
         if(cameras.empty() || cameras.size()>6 || config.camera_count>6)
             throw std::invalid_argument("GPU expects one to six camera calibrations and at most six output cameras");
         const auto& camera=cameras.front();
@@ -344,7 +500,15 @@ struct GpuRenderer::Impl {
             name=renderer?renderer:"unknown OpenGL renderer";
             if(software_renderer(name) && std::getenv("VIOSIM_ALLOW_SOFTWARE_GPU")==nullptr)
                 throw std::runtime_error("OpenGL renderer is software ("+name+")");
-            program=build_program();
+            std::string source=compute_preamble;
+            if(mesh_scene) {
+                source.insert(source.find('\n')+1,"#define TRIANGLE_MESH\n#define MESH_MAX_TREE_DEPTH "+
+                    std::to_string(GpuMeshData::max_tree_depth)+"\n");
+                source+=mesh_shader;
+            }
+            source+=compute_body;
+            program=build_program(source.c_str());
+            UseProgram(program);
             cache_dynamic_uniforms();
             upload_textures(textures); upload_scene(scene); create_output(camera);
             set_static_uniforms(cameras,scene);
@@ -396,7 +560,7 @@ struct GpuRenderer::Impl {
     }
 #undef LOAD
 
-    GLuint build_program(const GLchar* source=compute_shader) {
+    GLuint build_program(const GLchar* source) {
         GLuint shader=CreateShader(GL_COMPUTE_SHADER);
         ShaderSource(shader,1,&source,nullptr);CompileShader(shader);
         GLint ok=0;GetShaderiv(shader,GL_COMPILE_STATUS,&ok);
@@ -415,11 +579,19 @@ struct GpuRenderer::Impl {
             height=std::max(height,texture.levels.front().height);
         }
         int levels=1;
-        for(int size=std::max(width,height);size>1;size/=2) ++levels;
+        if(!mesh_scene) for(int size=std::max(width,height);size>1;size/=2) ++levels;
         GenTextures(1,&texture_array);BindTexture(GL_TEXTURE_2D_ARRAY,texture_array);
-        TexStorage3D(GL_TEXTURE_2D_ARRAY,levels,GL_R32F,width,height,GLsizei(bank.textures.size()));
+        // All photo layers contain grayscale intensities in [0,255]. R16F retains
+        // every input byte exactly and halves the storage for this larger bank.
+        const GLenum format=(mesh_scene || config.scene=="datta_office")?GL_R16F:GL_R32F;
+        TexStorage3D(GL_TEXTURE_2D_ARRAY,levels,format,width,height,GLsizei(bank.textures.size()));
         PixelStorei(GL_UNPACK_ALIGNMENT,1);
         for(size_t layer=0;layer<bank.textures.size();++layer) {
+            const auto& original=bank.textures[layer].levels.front();
+            if(mesh_scene && original.width==width && original.height==height) {
+                TexSubImage3D(GL_TEXTURE_2D_ARRAY,0,0,0,GLint(layer),width,height,1,GL_RED,GL_FLOAT,original.data.data());
+                continue;
+            }
             std::vector<float> pixels(size_t(width)*height);
             for(int y=0;y<height;++y) for(int x=0;x<width;++x)
                 pixels[size_t(y)*width+x]=float(bank.textures[layer].sample((x+.5)/width,(y+.5)/height,0,1,false));
@@ -443,32 +615,66 @@ struct GpuRenderer::Impl {
         TexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_WRAP_S,GL_REPEAT);TexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_WRAP_T,GL_REPEAT);
     }
 
+    void bind_scene_buffers() {
+        for(size_t i=0;i<scene_buffers.size();++i)
+            BindBufferBase(GL_SHADER_STORAGE_BUFFER,GLuint(6+i),scene_buffers[i]);
+    }
+
+    template<class Geometry,class Materials>
+    void upload_scene_buffers(const Geometry& geometry,const Materials& materials) {
+        GLint64 limit=0;
+        GetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE,&limit);
+        const auto upload=[&](GLuint buffer,const auto& values) {
+            const size_t bytes=values.size()*sizeof(values.front());
+            if(bytes>size_t(limit)) throw std::runtime_error("VioSim scene exceeds the GPU storage buffer limit");
+            BindBuffer(GL_SHADER_STORAGE_BUFFER,buffer);
+            BufferData(GL_SHADER_STORAGE_BUFFER,GLsizeiptr(bytes),values.data(),GL_STATIC_DRAW);
+        };
+        GenBuffers(GLsizei(scene_buffers.size()),scene_buffers.data());
+        upload(scene_buffers[0],geometry);
+        upload(scene_buffers[1],materials);
+        bind_scene_buffers();
+    }
+
     void upload_scene(const Scene& scene) {
-        std::vector<float> box_data; boxes_count=int(scene.boxes.size());box_data.reserve(scene.boxes.size()*16);
+        if(scene.mesh) {
+            const auto data=scene.mesh->gpu_data();
+            upload_scene_buffers(data.nodes,data.geometry);
+            Uniform1i(location("triangle_offset"),data.triangle_offset);
+            Uniform1i(location("material_offset"),data.material_offset);
+            Uniform1i(location("uv_offset"),data.uv_offset);
+            return;
+        }
+        const auto groups=group_scene_boxes(scene.boxes);
+        boxes_per_group=groups.empty()?0:int(groups.front().end);boxes_count=int(scene.boxes.size());
+        std::vector<float> box_data; box_data.reserve(scene.boxes.size()*24+groups.size()*8);
         for(const auto& box:scene.boxes) {
-            const float values[]={float(box.bounds.lo.x),float(box.bounds.lo.y),float(box.bounds.lo.z),0,
+            const float values[]={float(box.bounds.lo.x),float(box.bounds.lo.y),float(box.bounds.lo.z),float(box.shape),
                                   float(box.bounds.hi.x),float(box.bounds.hi.y),float(box.bounds.hi.z),float(box.texture),
                                   float(box.face_textures[0]),float(box.face_textures[1]),float(box.face_textures[2]),float(box.face_textures[3]),
-                                  float(box.face_textures[4]),float(box.face_textures[5]),-1,-1};
+                                  float(box.face_textures[4]),float(box.face_textures[5]),-1,-1,
+                                  float(box.capsule_start.x),float(box.capsule_start.y),float(box.capsule_start.z),float(box.capsule_radius),
+                                  float(box.capsule_end.x),float(box.capsule_end.y),float(box.capsule_end.z),0};
             box_data.insert(box_data.end(),std::begin(values),std::end(values));
+        }
+        // Append group bounds to the same SSBO, avoiding another GL binding.
+        for(const auto& group:groups) {
+            const auto& b=group.bounds;
+            box_data.insert(box_data.end(),{float(b.lo.x),float(b.lo.y),float(b.lo.z),0,
+                                           float(b.hi.x),float(b.hi.y),float(b.hi.z),0});
         }
         std::vector<float> material_data;
         for(int face=0;face<6;++face) append_material(material_data,scene.walls[size_t(face)].base,-1);
         for(int face=0;face<6;++face) for(const auto& decal:scene.walls[size_t(face)].decals) {
             append_material(material_data,decal.material,face,decal.u0,decal.u1,decal.v0,decal.v1);++decals_count;
         }
-        GenBuffers(1,&box_buffer);BindBuffer(GL_SHADER_STORAGE_BUFFER,box_buffer);
-        BufferData(GL_SHADER_STORAGE_BUFFER,GLsizeiptr(box_data.size()*sizeof(float)),box_data.data(),GL_STATIC_DRAW);
-        BindBufferBase(GL_SHADER_STORAGE_BUFFER,6,box_buffer);
-        GenBuffers(1,&material_buffer);BindBuffer(GL_SHADER_STORAGE_BUFFER,material_buffer);
-        BufferData(GL_SHADER_STORAGE_BUFFER,GLsizeiptr(material_data.size()*sizeof(float)),material_data.data(),GL_STATIC_DRAW);
-        BindBufferBase(GL_SHADER_STORAGE_BUFFER,7,material_buffer);
+        upload_scene_buffers(box_data,material_data);
     }
 
     void initialize_rays(const Camera& camera) {
         const auto start=Clock::now();
         const size_t bytes=size_t(camera.width)*camera.height*camera.samples*camera.samples
-            *4*sizeof(float)*(config.texture_filter=="mipmap"?3:1);
+            *4*sizeof(float)*(!mesh_scene && config.texture_filter=="mipmap"?3:1);
         GLint64 limit=0;GetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE,&limit);
         // Keep the reference path on devices where the requested table exceeds
         // the per-buffer limit. The profile reports a zero-sized cache.
@@ -565,15 +771,23 @@ struct GpuRenderer::Impl {
             Uniform1f(loc("camera_xi"),float(c.xi));
         }
         Uniform1i(location("image_width"),camera.width);Uniform1i(location("image_height"),camera.height);
-        Uniform1i(location("sample_count"),camera.samples);Uniform1i(location("box_count"),boxes_count);Uniform1i(location("decal_count"),decals_count);
+        Uniform1i(location("sample_count"),camera.samples);
         Uniform1i(location("texture_filter"),config.texture_filter=="nearest"?0:(config.texture_filter=="bilinear"?1:2));
         Uniform1i(location("distance_shading"),config.distance_shading?1:0);
+        Uniform1i(location("textures_image"),0);
+        if(mesh_scene) return;
+        Uniform1i(location("box_count"),boxes_count);Uniform1i(location("decal_count"),decals_count);
+        Uniform1i(location("boxes_per_group"),boxes_per_group);
+        Uniform1i(location("office_room_light"),scene.name=="datta_office"?int(DO_ROOM_LIGHT):-1);
+        static_assert(DO_WINDOWS_WORKSHOP==DO_WINDOWS_MEETING+1);
+        Uniform1i(location("office_first_window"),DO_WINDOWS_MEETING);
         Uniform1i(location("lab_scene"),scene.name=="lab_room"?1:0);
+        Uniform1i(location("upright_box_photos"),scene.upright_box_photos);
         Uniform1i(location("lab_reflections"),config.lab_reflections?1:0);
         Uniform1f(location("lab_vignette"),float(config.lab_vignette));
         const GLfloat lo[]={float(scene.room.lo.x),float(scene.room.lo.y),float(scene.room.lo.z)};
         const GLfloat hi[]={float(scene.room.hi.x),float(scene.room.hi.y),float(scene.room.hi.z)};
-        Uniform3fv(location("room_lo"),1,lo);Uniform3fv(location("room_hi"),1,hi);Uniform1i(location("textures_image"),0);
+        Uniform3fv(location("room_lo"),1,lo);Uniform3fv(location("room_hi"),1,hi);
     }
 
     void set_pose_uniforms(const std::vector<Pose>& poses) {
@@ -620,7 +834,7 @@ struct GpuRenderer::Impl {
                 for(size_t i=0;i<poses.size();++i) Uniform1i(camera_indices_location[i],GLint(indices[i]));
                 set_pose_uniforms(poses);
                 ActiveTexture(GL_TEXTURE0);BindTexture(GL_TEXTURE_2D_ARRAY,texture_array);BindImageTexture(0,output_texture,0,GL_TRUE,0,GL_WRITE_ONLY,GL_R32F);
-                BindBufferBase(GL_SHADER_STORAGE_BUFFER,6,box_buffer);BindBufferBase(GL_SHADER_STORAGE_BUFFER,7,material_buffer);
+                bind_scene_buffers();
                 for(size_t i=0;i<ray_buffers.size();++i)
                     BindBufferBase(GL_SHADER_STORAGE_BUFFER,GLuint(i),ray_buffers[i%calibration_count]);
                 DispatchCompute(GLuint((config.width+7)/8),GLuint((config.height+7)/8),GLuint(poses.size()));
@@ -666,7 +880,10 @@ struct GpuRenderer::Impl {
     void cleanup() noexcept {
         if(display==EGL_NO_DISPLAY) return;
         if(context!=EGL_NO_CONTEXT && surface!=EGL_NO_SURFACE) eglMakeCurrent(display,surface,surface,context);
-        if(DeleteBuffers) { if(box_buffer)DeleteBuffers(1,&box_buffer);if(material_buffer)DeleteBuffers(1,&material_buffer);DeleteBuffers(GLsizei(calibration_count),ray_buffers.data()); }
+        if(DeleteBuffers) {
+            DeleteBuffers(GLsizei(scene_buffers.size()),scene_buffers.data());
+            DeleteBuffers(GLsizei(calibration_count),ray_buffers.data());
+        }
         if(DeleteTextures) { if(texture_array)DeleteTextures(1,&texture_array);if(output_texture)DeleteTextures(1,&output_texture); }
         if(DeleteProgram && program)DeleteProgram(program);
         if(DeleteProgram && post_program)DeleteProgram(post_program);

@@ -1,4 +1,6 @@
 #include "viosim/image.hpp"
+#include "viosim/mesh_scene.hpp"
+#include "viosim/datta_office.hpp"
 #include <png.h>
 #include <algorithm>
 #include <cmath>
@@ -22,12 +24,13 @@ Image8 read_png(const std::filesystem::path& file) {
     }
     png_image_free(&image); return result;
 }
-void write_png(const std::filesystem::path& file,const Image8& image,int compression) {
+static void write_gray_png(const std::filesystem::path& file,int width,int height,int bits,
+                           const uint8_t* pixels,int compression) {
     const auto name=file.string();
-    if(image.data.size()!=size_t(image.width)*image.height) throw std::runtime_error("Invalid image size for PNG writer");
     // Allocate C++ containers before setjmp; libpng cannot jump over their construction.
-    std::vector<png_bytep> rows(size_t(image.height));
-    for(int y=0;y<image.height;++y) rows[size_t(y)]=const_cast<png_bytep>(image.data.data()+size_t(y)*image.width);
+    std::vector<png_bytep> rows(static_cast<size_t>(height));
+    const size_t stride=size_t(width)*(bits/8);
+    for(int y=0;y<height;++y) rows[size_t(y)]=const_cast<png_bytep>(pixels+size_t(y)*stride);
     FILE* f=std::fopen(name.c_str(),"wb"); if(!f) throw std::runtime_error("Cannot create PNG: "+name);
     png_structp png=png_create_write_struct(PNG_LIBPNG_VER_STRING,nullptr,nullptr,nullptr);
     if(!png) { std::fclose(f); throw std::runtime_error("png_create_write_struct failed"); }
@@ -35,12 +38,35 @@ void write_png(const std::filesystem::path& file,const Image8& image,int compres
     if(!info) { png_destroy_write_struct(&png,nullptr); std::fclose(f); throw std::runtime_error("png_create_info_struct failed"); }
     if(setjmp(png_jmpbuf(png))) { png_destroy_write_struct(&png,&info); std::fclose(f); throw std::runtime_error("PNG write failed: "+name); }
     png_init_io(png,f);
-    png_set_IHDR(png,info,png_uint_32(image.width),png_uint_32(image.height),8,PNG_COLOR_TYPE_GRAY,PNG_INTERLACE_NONE,PNG_COMPRESSION_TYPE_BASE,PNG_FILTER_TYPE_BASE);
+    png_set_IHDR(png,info,png_uint_32(width),png_uint_32(height),bits,PNG_COLOR_TYPE_GRAY,PNG_INTERLACE_NONE,PNG_COMPRESSION_TYPE_BASE,PNG_FILTER_TYPE_BASE);
     png_set_compression_level(png,compression);
     png_set_filter(png,PNG_FILTER_TYPE_BASE,PNG_FILTER_SUB);
     png_write_info(png,info); png_write_image(png,rows.data()); png_write_end(png,nullptr);
     png_destroy_write_struct(&png,&info);
     if(std::fclose(f)!=0) throw std::runtime_error("Failed to close PNG: "+name);
+}
+void write_png(const std::filesystem::path& file,const Image8& image,int compression) {
+    if(image.data.size()!=size_t(image.width)*image.height) throw std::runtime_error("Invalid image size for PNG writer");
+    write_gray_png(file,image.width,image.height,8,image.data.data(),compression);
+}
+void write_png(const std::filesystem::path& file,const SurfaceIdImage& image,int compression) {
+    if(image.data.size()!=size_t(image.width)*image.height) throw std::runtime_error("Invalid surface-ID image size");
+    std::vector<uint8_t> pixels;
+    if(image.png_bit_depth==8) {
+        pixels.reserve(image.data.size());
+        for(uint16_t id:image.data) {
+            if(id>255) throw std::invalid_argument("Surface ID exceeds the selected 8-bit PNG depth");
+            pixels.push_back(static_cast<uint8_t>(id));
+        }
+    } else if(image.png_bit_depth==16) {
+        // PNG stores integer samples in network byte order.
+        pixels.reserve(2*image.data.size());
+        for(uint16_t id:image.data) {
+            pixels.push_back(static_cast<uint8_t>(id>>8));
+            pixels.push_back(static_cast<uint8_t>(id));
+        }
+    } else throw std::invalid_argument("Surface IDs require an 8- or 16-bit PNG");
+    write_gray_png(file,image.width,image.height,image.png_bit_depth,pixels.data(),compression);
 }
 void write_pgm(const std::filesystem::path& file,const Image8& image) {
     std::ofstream f(file,std::ios::binary); f.exceptions(std::ios::badbit|std::ios::failbit);
@@ -144,5 +170,28 @@ TextureBank::TextureBank(const std::filesystem::path& root,bool with_lab_room) {
         const std::vector<std::string> lab_names={"lab_floor","lab_plaster","lab_metal","lab_cabinet","lab_lockers_a","lab_lockers_b","lab_shelves","lab_cardboard","lab_instrument","lab_drawers","lab_whiteboard","lab_opening"};
         for(const auto& name:lab_names) textures.emplace_back(read_png(root/(name+".png")));
     }
+}
+TextureBank TextureBank::for_scene(const std::filesystem::path& root,const Scene& scene) {
+    if(scene.mesh) {
+        TextureBank bank;
+        bank.textures.reserve(size_t(scene.mesh->texture_count()));
+        for(int i=0;i<scene.mesh->texture_count();++i)
+            bank.textures.emplace_back(read_png(root/"datta_office_mesh"/("image_"+std::to_string(i)+".png")));
+        return bank;
+    }
+    TextureBank bank(root,scene.name=="lab_room");
+    if(scene.name=="datta_office") {
+        static constexpr const char* names[]={
+            "wall","floor","ceiling","windows_meeting","windows_workshop","rack","mountain","workbench",
+            "target","monitor","whiteboard","fridge","wood","white","dark","metal","chair","cardboard","plant","screen_back",
+            "trolley","terminal","editor","meeting_top","desk_top","drawer","microwave","softbox",
+            "rack_top","crate","beam","chair_back","outlets","tape","leaf","parcel_top"
+        };
+        static_assert(std::size(names)==DO_ROOM_LIGHT-DO_WALL);
+        for(const auto* name:names)
+            bank.textures.emplace_back(read_png(root/"datta_office"/(std::string(name)+".png")));
+        bank.textures.emplace_back(datta_office_room_light(scene));
+    }
+    return bank;
 }
 } // namespace vio

@@ -1,5 +1,7 @@
 #include "viosim/scene.hpp"
+#include "viosim/datta_office.hpp"
 #include "viosim/lab_room.hpp"
+#include "viosim/mesh_scene.hpp"
 #include <stdexcept>
 namespace vio {
 static Material tex(int id,double us=1,double vs=1,double uo=0,double vo=0,bool repeat=true) { return {id,0,us,vs,uo,vo,repeat}; }
@@ -8,8 +10,17 @@ static void decal(Surface& s,double u0,double u1,double v0,double v1,int texture
     s.decals.push_back({u0,u1,v0,v1,tex(texture,1/(u1-u0),1/(v1-v0),-u0/(u1-u0),-v0/(v1-v0),false)});
 }
 static void solid(Surface& s,double u0,double u1,double v0,double v1,double value) { s.decals.push_back({u0,u1,v0,v1,gray(value)}); }
-Scene make_scene(const std::string& name) {
+Scene make_scene(const std::string& name,const std::filesystem::path& assets) {
+    if(name=="datta_office_mesh") {
+        Scene scene;
+        scene.name=name;
+        scene.room={{-3.60,0,0},{3.60,13.4,2.7}};
+        scene.anchor={0,4.35,1.52};
+        scene.mesh=std::make_shared<TriangleMesh>(assets/"datta_office_mesh"/"office.mesh");
+        return scene;
+    }
     if(name=="lab_room") return make_lab_room();
+    if(name=="datta_office") return make_datta_office();
     Scene s; s.name=name;
     if(name=="office" || name=="office_tag" || name=="office_tag_near") {
         s.room={{-3,0,0},{3,7,3}};
@@ -101,18 +112,173 @@ bool intersect_box(const AABB& b,Vec3 o,Vec3 d,double& near,double& far,int& nf,
     }
     return far>1e-7;
 }
+
+Box make_capsule(Vec3 start,Vec3 end,double radius,int texture) {
+    if(!std::isfinite(radius) || radius<=0)
+        throw std::invalid_argument("Capsule radius must be positive and finite");
+    Box box{{},texture};
+    box.shape=BoxShape::Capsule;
+    box.capsule_start=start;
+    box.capsule_end=end;
+    box.capsule_radius=radius;
+    for(int k=0;k<3;++k) {
+        if(!std::isfinite(start[k]) || !std::isfinite(end[k]))
+            throw std::invalid_argument("Capsule endpoints must be finite");
+        box.bounds.lo[k]=std::min(start[k],end[k])-radius;
+        box.bounds.hi[k]=std::max(start[k],end[k])+radius;
+    }
+    return box;
+}
+
+// Roots of |offset + t*direction| = radius. Work relative to the closest
+// point instead of subtracting two nearly equal squared distances.
+static bool radial_interval(Vec3 offset,Vec3 direction,double radius2,double& enter,double& leave) {
+    const double speed2=dot(direction,direction);
+    if(speed2==0) return false;
+    const double middle=-dot(offset,direction)/speed2;
+    const Vec3 closest=offset+direction*middle;
+    const double chord2=radius2-dot(closest,closest);
+    if(chord2 < -1e-12*radius2) return false;
+    const double half=std::sqrt(std::max(0.0,chord2)/speed2);
+    enter=middle-half;
+    leave=middle+half;
+    return true;
+}
+
+static bool intersect_capsule(const Box& box,Vec3 origin,Vec3 ray,double& near,double& far) {
+    near=std::numeric_limits<double>::infinity();
+    far=-near;
+    const Vec3 segment=box.capsule_end-box.capsule_start,offset=origin-box.capsule_start;
+    const double radius2=box.capsule_radius*box.capsule_radius;
+    double enter,leave;
+    // Both end spheres are contained in the solid capsule. Only the extreme
+    // intersections of their union with the finite barrel are on its boundary.
+    for(const Vec3 center:{box.capsule_start,box.capsule_end}) {
+        if(radial_interval(origin-center,ray,radius2,enter,leave)) {
+            near=std::min(near,enter);
+            far=std::max(far,leave);
+        }
+    }
+    const double length2=dot(segment,segment);
+    if(length2>0) {
+        const double axial=dot(offset,segment)/length2,rate=dot(ray,segment)/length2;
+        if(radial_interval(offset-segment*axial,ray-segment*rate,radius2,enter,leave)) {
+            for(double t:{enter,leave}) {
+                const double position=axial+t*rate;
+                if(position>=0 && position<=1) {
+                    near=std::min(near,t);
+                    far=std::max(far,t);
+                }
+            }
+        }
+    }
+    return far>1e-7;
+}
+// In scaled object coordinates the curved surface is a unit sphere or disk.
+// The cylinder is also clipped to its two caps by the bounding-box interval.
+static bool intersect_object(const Box& box,Vec3 origin,Vec3 ray,double& near,double& far,int& nf,int& ff) {
+    if(!intersect_box(box.bounds,origin,ray,near,far,nf,ff)) return false;
+    if(box.shape==BoxShape::Cuboid) return true;
+    if(box.shape==BoxShape::Capsule) {
+        nf=ff=-1;
+        return intersect_capsule(box,origin,ray,near,far);
+    }
+    const Vec3 center=(box.bounds.lo+box.bounds.hi)*.5;
+    const Vec3 radius=(box.bounds.hi-box.bounds.lo)*.5;
+    Vec3 p,d;
+    for(int k=0;k<3;++k) {
+        p[k]=(origin[k]-center[k])/radius[k];
+        d[k]=ray[k]/radius[k];
+    }
+    if(box.shape==BoxShape::EllipticCylinder) p.z=d.z=0;
+    if(dot(d,d)==0) return dot(p,p)<=1;
+    double enter,exit;
+    if(!radial_interval(p,d,1,enter,exit)) return false;
+    // A negative face requests the local normal's dominant face at the hit.
+    if(box.shape==BoxShape::Ellipsoid || enter>near) { near=enter; nf=-1; }
+    else if(nf<4) nf=-1;
+    if(box.shape==BoxShape::Ellipsoid || exit<far) { far=exit; ff=-1; }
+    else if(ff<4) ff=-1;
+    return near<=far && far>1e-7;
+}
+
+Vec3 surface_normal(const Scene& scene,const Hit& hit) {
+    if(hit.object<0) return {};
+    if(hit.object>0) {
+        const auto& box=scene.boxes[size_t(hit.object-1)];
+        if(box.shape==BoxShape::Capsule) {
+            const Vec3 segment=box.capsule_end-box.capsule_start,offset=hit.point-box.capsule_start;
+            const double length2=dot(segment,segment);
+            const double position=length2>0 ? std::clamp(dot(offset,segment)/length2,0.0,1.0) : 0.0;
+            return normalized(offset-segment*position);
+        }
+        if(box.shape==BoxShape::Ellipsoid || (box.shape==BoxShape::EllipticCylinder && hit.face<4)) {
+            const Vec3 center=(box.bounds.lo+box.bounds.hi)*.5;
+            const Vec3 radius=(box.bounds.hi-box.bounds.lo)*.5;
+            Vec3 normal;
+            for(int k=0;k<3;++k) normal[k]=(hit.point[k]-center[k])/(radius[k]*radius[k]);
+            if(box.shape==BoxShape::EllipticCylinder) normal.z=0;
+            return normalized(normal);
+        }
+    }
+    Vec3 normal;
+    normal[hit.face/2]=hit.face%2 ? 1 : -1;
+    return hit.object==0 ? -normal : normal;
+}
+
+std::vector<TraceGroup> group_scene_boxes(const std::vector<Box>& boxes) {
+    std::vector<TraceGroup> groups;
+    if(boxes.size()<48) return groups;
+    // Scene construction puts the parts of each piece of furniture together.
+    // Keep that order so coincident hits retain their original object IDs.
+    constexpr size_t group_size=8;
+    groups.reserve((boxes.size()+group_size-1)/group_size);
+    for(size_t begin=0;begin<boxes.size();begin+=group_size) {
+        const size_t end=std::min(begin+group_size,boxes.size());
+        AABB bounds=boxes[begin].bounds;
+        for(size_t i=begin+1;i<end;++i) for(int k=0;k<3;++k) {
+            bounds.lo[k]=std::min(bounds.lo[k],boxes[i].bounds.lo[k]);
+            bounds.hi[k]=std::max(bounds.hi[k],boxes[i].bounds.hi[k]);
+        }
+        groups.push_back({bounds,end});
+    }
+    return groups;
+}
+
 Hit Scene::trace(Vec3 origin,Vec3 ray) const {
+    return trace(origin,ray,{});
+}
+
+Hit Scene::trace(Vec3 origin,Vec3 ray,const std::vector<TraceGroup>& groups) const {
+    if(mesh) return mesh->trace(origin,ray);
     Hit h; double near,far; int nf,ff;
     if(intersect_box(room,origin,ray,near,far,nf,ff)) { h.distance=far; h.object=0; h.face=ff; }
-    for(size_t i=0;i<boxes.size();++i) if(intersect_box(boxes[i].bounds,origin,ray,near,far,nf,ff)) {
-        const bool outside=near>1e-7; const double t=outside?near:far;
-        if(t<h.distance) { h.distance=t; h.object=int(i)+1; h.face=outside?nf:ff; }
+    size_t first=0;
+    auto visit=[&](size_t end) {
+        for(size_t i=first;i<end;++i) if(intersect_object(boxes[i],origin,ray,near,far,nf,ff)) {
+            const bool outside=near>1e-7; const double t=outside?near:far;
+            if(t<h.distance) { h.distance=t; h.object=int(i)+1; h.face=outside?nf:ff; }
+        }
+    };
+    for(const auto& group:groups) {
+        if(intersect_box(group.bounds,origin,ray,near,far,nf,ff)) visit(group.end);
+        first=group.end;
     }
-    if(h.object>=0) h.point=origin+ray*h.distance;
+    if(first<boxes.size()) visit(boxes.size());
+    if(h.object>=0) {
+        h.point=origin+ray*h.distance;
+        if(h.face<0) {
+            const Vec3 n=surface_normal(*this,h);
+            int axis=std::abs(n.y)>std::abs(n.x) ? 1 : 0;
+            if(std::abs(n.z)>std::abs(n[axis])) axis=2;
+            h.face=2*axis+(n[axis]>0 ? 1 : 0);
+        }
+    }
     return h;
 }
 bool Scene::safe(Vec3 p,double margin) const {
     for(int k=0;k<3;++k) if(p[k]<=room.lo[k]+margin || p[k]>=room.hi[k]-margin) return false;
+    if(mesh) return mesh->clear(p,margin);
     for(const auto& b:boxes) {
         bool inside=true; for(int k=0;k<3;++k) if(p[k]<b.bounds.lo[k]-margin || p[k]>b.bounds.hi[k]+margin) inside=false;
         if(inside) return false;
@@ -144,6 +310,15 @@ Material Scene::material(const Hit& h) const {
     // across a 3 m by 30 cm tread squashes corners into nearly collinear rows.
     if(h.face==5 && b.support_kind)
         return tex(texture,1/1.2,1/1.2,0,0,true);
-    return tex(texture,us,vs,-b.bounds.lo[axes[0]]*us,-b.bounds.lo[axes[1]]*vs,false);
+    Material m=tex(texture,us,vs,-b.bounds.lo[axes[0]]*us,-b.bounds.lo[axes[1]]*vs,false);
+    if(upright_box_photos && h.face<4) {
+        m.vs=-m.vs;
+        m.vo=1-m.vo;
+        if(h.face==0 || h.face==3) {
+            m.us=-m.us;
+            m.uo=1-m.uo;
+        }
+    }
+    return m;
 }
 } // namespace vio

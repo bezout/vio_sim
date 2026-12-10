@@ -1,19 +1,29 @@
 #include "viosim/renderer.hpp"
+#include "viosim/mesh_scene.hpp"
 #include "viosim/lab_room.hpp"
+#include "viosim/datta_office.hpp"
 namespace vio {
 Image8 render(const Camera& cam,const Scene& scene,const TextureBank& bank,const Pose& pose,const Config& cfg,uint64_t seed) {
     const int w=cam.width,h=cam.height,ss=cam.samples,sw=w*ss;
+    const bool office=scene.name=="datta_office";
     const bool lab=scene.name=="lab_room";
     const int filter=cfg.texture_filter=="nearest"?0:(cfg.texture_filter=="bilinear"?1:2);
     std::vector<float> values(size_t(w)*h);
+    const auto groups=group_scene_boxes(scene.boxes);
     // Each render invocation owns one image. There are no locks or allocations in this pixel loop.
     for(int y=0;y<h;++y) for(int x=0;x<w;++x) {
         double sum=0;
         for(int sy=0;sy<ss;++sy) for(int sx=0;sx<ss;++sx) {
             const auto& ray=cam.rays[size_t(y*ss+sy)*sw+x*ss+sx];
             if(cam.kbcm && !std::isfinite(ray.d.z)) continue;
-            const Vec3 d=pose.R*Vec3(ray.d); const Hit hit=scene.trace(pose.p,d);
+            const Vec3 d=pose.R*Vec3(ray.d); const Hit hit=scene.trace(pose.p,d,groups);
             if(hit.object<0) continue;
+            if(scene.mesh) {
+                double intensity=scene.mesh->intensity(hit,bank,filter);
+                if(cfg.distance_shading) intensity*=std::clamp(1-.02*hit.distance,.75,1.0);
+                sum+=intensity;
+                continue;
+            }
             const Material m=scene.material(hit); double intensity=m.value;
             if(m.texture>=0) {
                 const auto axes=Scene::uv_axes(hit.face);
@@ -33,6 +43,7 @@ Image8 render(const Camera& cam,const Scene& scene,const TextureBank& bank,const
                 }
                 intensity=texture.sample(u,v,lod,filter,m.repeat);
             }
+            if(office) intensity=datta_office_radiance(scene,bank,hit,m,intensity);
             if(lab) intensity=lab_room_radiance(hit,pose.p,intensity,cfg.lab_reflections);
             if(cfg.distance_shading) intensity*=std::clamp(1-.02*hit.distance,.75,1.0);
             sum+=intensity;
@@ -59,18 +70,27 @@ GeometryRenderer::GeometryRenderer(const Camera& camera)
 }
 template<typename Store>
 void GeometryRenderer::trace(const Scene& scene,const Pose& pose,Store store) const {
+    const auto groups=group_scene_boxes(scene.boxes);
     for(size_t i=0;i<rays_.size();++i) {
         const auto& ray=rays_[i];
         if(!std::isfinite(ray.z)) continue;
-        const auto h=scene.trace(pose.p,pose.R*ray);
+        const auto h=scene.trace(pose.p,pose.R*ray,groups);
         if(h.object>=0) store(i,ray,h);
     }
 }
+int surface_id_png_depth(const Scene& scene) {
+    // The room and each object reserve six consecutive IDs. Zero denotes a miss.
+    const auto objects=scene.mesh?scene.mesh->surface_count():scene.boxes.size();
+    if(objects < std::numeric_limits<uint8_t>::max()/6) return 8;
+    if(objects < std::numeric_limits<uint16_t>::max()/6) return 16;
+    throw std::invalid_argument("Surface IDs exceed the 16-bit PNG capacity (10921 objects plus the room)");
+}
 GeometryImage GeometryRenderer::render_geometry(const Scene& scene,const Pose& pose) const {
-    GeometryImage g{std::vector<float>(rays_.size()),{width_,height_,std::vector<uint8_t>(rays_.size())}};
+    const int bits=surface_id_png_depth(scene);
+    GeometryImage g{std::vector<float>(rays_.size()),{width_,height_,bits,std::vector<uint16_t>(rays_.size())}};
     trace(scene,pose,[&](size_t i,const Vec3&,const Hit& hit) {
         g.range[i]=float(hit.distance);
-        g.surface_id.data[i]=uint8_t(1+6*hit.object+hit.face);
+        g.surface_id.data[i]=uint16_t(1+6*hit.object+hit.face);
     });
     return g;
 }

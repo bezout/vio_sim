@@ -1,0 +1,19 @@
+# Walk from the window desk past the three-monitor workstation, then
+# through the passage to the rear workstations and the workshop bench.
+scene: datta_office_mesh
+renderer: auto
+trajectory: office_walk
+warmup: 1
+period: 26
+duration: 28
+difficulty: easy
+camera_hz: 20
+imu_hz: 400
+width: 640
+height: 400
+fov_deg: 100
+baseline: 0.08
+samples: 1
+texture_filter: mipmap
+preview_count: 9
+output: output/datta_office_mesh

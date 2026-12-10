@@ -1,0 +1,19 @@
+# Two round trips in the meeting room, two in the workshop, then return
+# to the initial desk with the same view to exercise SLAM loop closure.
+scene: datta_office_mesh
+renderer: auto
+trajectory: office_loop_walk
+warmup: 2
+period: 88.3
+duration: 92
+difficulty: easy
+camera_hz: 30
+imu_hz: 400
+width: 640
+height: 400
+fov_deg: 110
+baseline: 0.08
+samples: 1
+texture_filter: mipmap
+preview_count: 9
+output: output/datta_office_loop_walk

@@ -274,9 +274,11 @@ to change.
 renders four. `--threads` parallelizes camera groups. Existing nonempty output
 directories are refused and are never deleted by VioSim.
 
-The supported scenes are `office`, `office_tag`, `office_tag_near`, `corridor`, `warehouse`, and `lab_room`. The trajectories
-are `figure8`, `figure8_forward`, `ellipse`, `back_and_forth`, `slow_forward`, `straight`, `pure_rotation`, and
-`static`, plus the streaming `random_long` family. `straight` travels forward by `size` metres during `period` seconds,
+`datta_office` uses photo-textured primitives. `datta_office_mesh` uses the full
+office mesh with baked lighting. Run `viosim generate --config examples/datta_office_loop_walk.yaml`
+for a 92-second stereo sequence with two round trips in each room.
+
+`straight` travels forward by `size` metres during `period` seconds,
 after `warmup` seconds stationary and before at least `cooldown` seconds
 stationary. Use `viosim --help`, `viosim list-scenes`, and
 `viosim list-trajectories` for the complete option list.

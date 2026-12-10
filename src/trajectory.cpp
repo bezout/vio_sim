@@ -178,6 +178,128 @@ Jet straight_distance(double t,const Config& c) {
     const Jet z(u/c.period,1/c.period,0),z2=z*z,z3=z2*z,z4=z3*z,z5=z4*z;
     return (Jet(10)*z3-Jet(15)*z4+Jet(6)*z5)*Jet(c.size);
 }
+// +Y heads into the workshop. Headings are unwrapped, clockwise from +Y;
+// a negative tilt looks down. Velocities keep moving turns continuous.
+struct OfficeWaypoint { double time,x,y,heading,tilt,vx=0,vy=0; };
+
+static const std::vector<OfficeWaypoint>& office_loops() {
+    static const auto route=[] {
+        std::vector<OfficeWaypoint> out{{0,-1.55,2.00,-65,-16}};
+        const auto append=[&](const auto& segment) {
+            const double start=out.back().time;
+            for(auto waypoint:segment) {
+                waypoint.time+=start;
+                out.push_back(waypoint);
+            }
+        };
+        // Both repeats return to the same position, attitude and rest state.
+        const OfficeWaypoint meeting[]={
+            { 2.4,-1.46, 2.85,-51,-11, .13,.59},
+            { 4.7,-1.06, 3.92,-32,-11, .00,.49},
+            { 6.3,-1.17, 4.44,-41,-16},
+            { 7.7,-1.17, 4.44,-41,-16},
+            { 9.5,-1.01, 3.88,-58,-13,-.03,-.53},
+            {11.6,-1.42, 2.76,-73,-12,-.16,-.56},
+            {13.7,-1.55, 2.00,-65,-16},
+            {14.5,-1.55, 2.00,-65,-16}
+        };
+        for(int trip=0;trip<2;++trip) append(meeting);
+
+        const OfficeWaypoint to_workshop[]={
+            {2.6,-1.34, 3.27,-27,-10, .19,.58},
+            {5.4, -.72, 4.75, 38, -7, .37,.45},
+            {7.6,  .04, 5.99, 12, -6, .05,.76},
+            {9.9,  .05, 7.72,  2,-10, .02,.70},
+            {12.0, .17, 9.27, 44, -8, .24,.57},
+            {14.3,1.36, 9.72,151,-15}
+        };
+        append(to_workshop);
+
+        const OfficeWaypoint workshop[]={
+            { 2.8,.59,10.11, 64,-12,-.12,.52},
+            { 5.6,.64,11.81, 75,-12},
+            { 7.0,.64,11.81, 75,-12},
+            { 9.4,.48,10.88,100,-10, .00,-.56},
+            {11.5,.65,10.09,137,-13, .39,-.15},
+            {13.6,1.36,9.72,151,-15},
+            {14.5,1.36,9.72,151,-15}
+        };
+        for(int trip=0;trip<2;++trip) append(workshop);
+
+        const OfficeWaypoint to_meeting[]={
+            { 2.6, .19,9.42,211,-10,-.18,-.60},
+            { 4.8, .07,7.77,182, -8,-.01,-.72},
+            { 7.0, .07,6.14,191,-10,-.06,-.72},
+            { 9.4,-.54,4.91,222,-10,-.44,-.45},
+            {12.0,-1.18,3.55,246,-10,-.14,-.61},
+            {14.7,-1.55,2.00,295,-16},
+            {16.0,-1.55,2.00,295,-16}
+        };
+        append(to_meeting);
+        return out;
+    }();
+    return route;
+}
+
+static State office_walk(double t,const Config& config) {
+    static constexpr OfficeWaypoint visit[]={
+        { 0.0,-1.55, 2.00, -90,-16}, // window desk
+        { 1.5,-1.55, 2.00, -65,-19},
+        { 3.2,-1.48, 2.72,   5, -7, .14,.58},
+        { 5.0,-1.04, 3.84,  -8, -8, .01,.54},
+        { 6.7,-1.17, 4.44, -30,-14}, // three monitors
+        { 8.0,-1.17, 4.44, -42,-18},
+        { 9.5,-.83, 4.83,   45, -8, .44,.41},
+        {11.7, .04, 5.99,   12, -6, .05,.76},
+        {14.0, .05, 7.72,    2,-10, .02,.70},
+        {16.1, .17, 9.27,   44, -8, .24,.57},
+        {18.2,1.36, 9.72,  151,-15}, // rear workstations
+        {19.6,1.36, 9.72,  158,-20},
+        {21.5, .59,10.11,  268, -8,-.52,.17},
+        {24.4,-1.53,10.62,  271,-16}, // workbench
+        {26.0,-1.53,10.62,  275,-21}
+    };
+    const auto& loops=office_loops();
+    const bool repeat=config.trajectory=="office_loop_walk";
+    const auto* path=repeat?loops.data():visit;
+    const auto count=repeat?loops.size():std::size(visit);
+    const double rate=path[count-1].time/config.period;
+    const double clock=std::max(0.,(t-config.warmup)*rate);
+    size_t i=0;
+    while(i+2<count && clock>=path[i+1].time) ++i;
+    const auto& a=path[i];
+    const auto& b=path[i+1];
+    const double dt=b.time-a.time;
+    const double fraction=(clock-a.time)/dt;
+    const Jet u(std::clamp(fraction,0.,1.),t>config.warmup && fraction<1?rate/dt:0.);
+    const Jet u2=u*u,u3=u2*u,u4=u3*u,u5=u4*u;
+    const Jet blend=Jet(10)*u3-Jet(15)*u4+Jet(6)*u5;
+    // Quintic Hermite with specified endpoint velocities and zero accelerations.
+    const Jet start=Jet(dt)*(u-Jet(6)*u3+Jet(8)*u4-Jet(3)*u5);
+    const Jet end=Jet(dt)*(-Jet(4)*u3+Jet(7)*u4-Jet(3)*u5);
+    Jet x=Jet(a.x)+Jet(b.x-a.x)*blend+Jet(a.vx)*start+Jet(b.vx)*end;
+    Jet y=Jet(a.y)+Jet(b.y-a.y)*blend+Jet(a.vy)*start+Jet(b.vy)*end;
+    Jet z(1.59),bank;
+    if(a.x!=b.x || a.y!=b.y) {
+        // Fade step motion to second order at segment boundaries.
+        const Jet envelope=sin(Jet(pi)*u);
+        const Jet gait=Jet(2*pi*1.65)*(Jet(a.time)+Jet(dt)*u);
+        const Jet sway=envelope*envelope*envelope*sin(gait);
+        z=z+Jet(.019)*sway;
+        bank=Jet(radians(.9))*envelope*envelope*envelope*sin(gait*Jet(.5));
+    }
+    const Jet yaw=Jet(radians(a.heading))+Jet(radians(b.heading-a.heading))*blend;
+    const Jet tilt=Jet(radians(a.tilt))+Jet(radians(b.tilt-a.tilt))*blend;
+    const Mat3 look=rx(tilt.v),roll=ry(bank.v);
+    State state;
+    state.p={x.v,y.v,z.v};
+    state.v={x.d,y.d,z.d};
+    state.a={x.dd,y.dd,z.dd};
+    state.R=rz(-yaw.v)*look*roll;
+    state.omega=roll.transpose()*(look.transpose()*Vec3{0,0,-yaw.d}+Vec3{tilt.d,0,0})+Vec3{0,bank.d,0};
+    return state;
+}
+
 State state_at(double t,const Config& c,Vec3 anchor) {
     const auto in_imu_frame=[&](State state) {
         const Mat3 basis=imu_basis_rotation(c);
@@ -185,6 +307,7 @@ State state_at(double t,const Config& c,Vec3 anchor) {
         state.omega=basis.transpose()*state.omega;
         return state;
     };
+    if(c.trajectory=="office_walk" || c.trajectory=="office_loop_walk") return in_imu_frame(office_walk(t,c));
     if(c.trajectory=="three_tag_visits" || c.trajectory=="three_tag_mapping" || c.trajectory=="three_room_scan") {
         struct Node { double t,x,y,yaw,tilt=0; };
         const auto make_nodes=[](bool mapping) {

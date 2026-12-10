@@ -131,8 +131,7 @@ int main(int argc,char** argv) {
         validate_config(config);
         for(const auto& trajectory:trajectory_names()) {
             // Dedicated scene-coordinate paths have their own geometry tests.
-            if(trajectory=="multilevel_walk" || trajectory=="tables_walk" ||
-               trajectory=="three_tag_visits") continue;
+            if(!trajectory_scene(trajectory).empty()) continue;
             config.trajectory=trajectory;
             preflight(config,scene,Rig(config));
         }

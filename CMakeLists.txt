@@ -15,9 +15,11 @@ set(VIOSIM_CORE_SOURCES
   src/camera.cpp
   src/config.cpp
   src/dataset.cpp
+  src/datta_office.cpp
   src/gpu_renderer.cpp
   src/image.cpp
   src/lab_room.cpp
+  src/mesh_scene.cpp
   src/renderer.cpp
   src/scene.cpp
   src/simulation.cpp
@@ -69,6 +71,13 @@ install(DIRECTORY assets DESTINATION share/viosim)
 install(DIRECTORY examples DESTINATION share/viosim)
 
 if(BUILD_TESTING)
+  add_executable(test_viosim_surface_ids test_surface_ids.cpp)
+  target_link_libraries(test_viosim_surface_ids PRIVATE viosim_core)
+  add_test(NAME viosim_surface_ids COMMAND $<TARGET_FILE:test_viosim_surface_ids> ${CMAKE_CURRENT_BINARY_DIR})
+  add_executable(test_viosim_rounded_shapes test_rounded_shapes.cpp)
+  target_link_libraries(test_viosim_rounded_shapes PRIVATE viosim_core)
+  add_test(NAME viosim_rounded_shapes COMMAND $<TARGET_FILE:test_viosim_rounded_shapes>)
+  set_tests_properties(viosim_surface_ids viosim_rounded_shapes PROPERTIES LABELS "unit;viosim;geometry")
   add_executable(test_viosim_kbcm test_kbcm.cpp)
   target_link_libraries(test_viosim_kbcm PRIVATE viosim_core)
   add_test(NAME viosim_kbcm COMMAND $<TARGET_FILE:test_viosim_kbcm>)
@@ -88,7 +97,8 @@ if(BUILD_TESTING)
       ${CMAKE_CURRENT_SOURCE_DIR}/examples/b50_calib_fisheyes.txt ${CMAKE_CURRENT_SOURCE_DIR}/assets/textures)
   add_executable(test_viosim_imu_frame test_imu_frame.cpp)
   target_link_libraries(test_viosim_imu_frame PRIVATE viosim_core)
-  add_test(NAME viosim_imu_frame COMMAND $<TARGET_FILE:test_viosim_imu_frame>)
+  add_test(NAME viosim_imu_frame COMMAND $<TARGET_FILE:test_viosim_imu_frame>
+      ${CMAKE_CURRENT_SOURCE_DIR}/assets/textures)
   add_executable(test_viosim_figure8_forward test_figure8_forward.cpp)
   target_link_libraries(test_viosim_figure8_forward PRIVATE viosim_core)
   add_test(NAME viosim_figure8_forward COMMAND $<TARGET_FILE:test_viosim_figure8_forward>

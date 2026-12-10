@@ -10,8 +10,32 @@
 #include <stdexcept>
 
 namespace vio {
-const std::vector<std::string>& scene_names() { static const std::vector<std::string> v={"three_tag_rooms","office","office_tag","office_tag_near","corridor","warehouse","lab_room","multilevel","multilevel_tables","flat_tables"}; return v; }
-const std::vector<std::string>& trajectory_names() { static const std::vector<std::string> v={"three_tag_visits","three_tag_mapping","three_room_scan","figure8","figure8_forward","ellipse","back_and_forth","slow_forward","straight","pure_rotation","static","random_long","multilevel_walk","tables_walk"}; return v; }
+const std::vector<std::string>& scene_names() {
+    static const std::vector<std::string> scenes={
+        "three_tag_rooms","office","office_tag","office_tag_near","datta_office",
+        "datta_office_mesh","corridor","warehouse","lab_room","multilevel","multilevel_tables","flat_tables"
+    };
+    return scenes;
+}
+
+const std::vector<std::string>& trajectory_names() {
+    static const std::vector<std::string> trajectories={
+        "office_walk","office_loop_walk","three_tag_visits","three_tag_mapping","three_room_scan",
+        "figure8","figure8_forward","ellipse","back_and_forth","slow_forward","straight",
+        "pure_rotation","static","random_long","multilevel_walk","tables_walk"
+    };
+    return trajectories;
+}
+
+std::string_view trajectory_scene(std::string_view trajectory) {
+    if(trajectory=="office_walk" || trajectory=="office_loop_walk") return "datta_office_mesh";
+    if(trajectory=="three_tag_visits" || trajectory=="three_tag_mapping" || trajectory=="three_room_scan")
+        return "three_tag_rooms";
+    if(trajectory=="multilevel_walk") return "multilevel";
+    if(trajectory=="tables_walk") return "flat_tables";
+    return {};
+}
+
 const std::vector<std::string>& preset_names() {
     static const auto names=[] {
         std::vector<std::string> result={"office-controller","office-bias-validation","office-tof","rooms-tof","corridor-10m","warehouse-scanner","lab-room-scanner"};
@@ -266,14 +290,16 @@ int64_t sample_count(double duration,double rate) { return int64_t(std::ceil(dur
 int64_t timestamp(int64_t start,int64_t i,double rate) { return start+std::llround(double(i)*1e9/rate); }
 void validate_config(Config& c) {
     auto require=[](bool b,const std::string& msg) { if(!b) throw std::invalid_argument(msg); };
-    require((c.trajectory!="three_tag_visits" && c.trajectory!="three_room_scan") || c.scene=="three_tag_rooms",
-            "The room visit and scan trajectories require scene three_tag_rooms");
     require(std::find(scene_names().begin(),scene_names().end(),c.scene)!=scene_names().end(),"Unknown scene");
     require(std::find(trajectory_names().begin(),trajectory_names().end(),c.trajectory)!=trajectory_names().end(),"Unknown trajectory");
+    const auto required_scene=trajectory_scene(c.trajectory);
+    const bool compatible_scene=required_scene.empty() || required_scene==c.scene ||
+        (c.trajectory=="multilevel_walk" && c.scene=="multilevel_tables") ||
+        c.trajectory=="three_tag_mapping";
+    if(!compatible_scene)
+        throw std::invalid_argument("Trajectory "+c.trajectory+" requires scene "+std::string(required_scene));
+    require(c.scene!="datta_office_mesh" || c.trajectory!="random_long","The office mesh requires a sampled trajectory");
     require(c.imu_frame=="camera" || c.imu_frame=="legacy_z_up","imu_frame must be camera or legacy_z_up");
-    if(c.trajectory=="multilevel_walk")
-        require(c.scene=="multilevel" || c.scene=="multilevel_tables","multilevel_walk requires a multilevel scene");
-    if(c.trajectory=="tables_walk") require(c.scene=="flat_tables","tables_walk requires flat_tables");
     if(c.trajectory=="figure8_forward")
         require(c.motion_reference_camera>=0 && c.motion_reference_camera<(c.camera_count>0?c.camera_count:2),
                 "figure8_forward requires a valid motion_reference_camera index");
@@ -427,7 +453,12 @@ std::filesystem::path locate_assets(const Config& c,const std::filesystem::path&
         const auto parent=(ec?resolved:canonical).parent_path();
         candidates={parent/"assets/textures",parent/"../share/viosim/assets/textures",fs::current_path()/"assets/textures",VIOSIM_SOURCE_ASSETS};
     }
-    for(auto& p:candidates) if(fs::is_regular_file(p/"floor_tiles.png")) return fs::weakly_canonical(p);
+    for(const auto& p:candidates) {
+        const auto asset=c.scene=="datta_office_mesh" ? p/"datta_office_mesh"/"office.mesh" : p/"floor_tiles.png";
+        if(!fs::is_regular_file(asset)) continue;
+        if(c.scene=="datta_office" && !fs::is_regular_file(p/"datta_office"/"wall.png")) continue;
+        return fs::weakly_canonical(p);
+    }
     throw std::runtime_error("Textures not found. Use --assets /path/to/assets/textures");
 }
 } // namespace vio

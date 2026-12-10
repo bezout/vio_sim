@@ -22,9 +22,10 @@ void compare(const vio::State& a,const vio::State& b,const vio::Rig& rig,const v
 }
 }
 
-int main() {
+int main(int argc,char** argv) {
     using namespace vio;
     try {
+        check(argc==2,"Expected texture directory argument");
         Config config;
         check(config.imu_frame=="camera","Default IMU frame must match camera axes");
         const Mat3 basis=imu_basis_rotation(config);
@@ -33,11 +34,12 @@ int main() {
         for(const auto& name:trajectory_names()) {
             if(name=="random_long") continue;
             Config c=config; c.trajectory=name;c.duration=72;
-            c.scene=name=="three_tag_visits"?"three_tag_rooms":name=="multilevel_walk"?"multilevel":name=="tables_walk"?"flat_tables":"office";
+            const auto dedicated_scene=trajectory_scene(name);
+            if(!dedicated_scene.empty()) c.scene=dedicated_scene;
             validate_config(c);
             Config old=c; old.imu_frame="legacy_z_up";
             const Rig new_rig(c),old_rig(old);
-            const auto scene=make_scene(c.scene);
+            const auto scene=make_scene(c.scene,argv[1]);
             for(double t=0;t<72;t+=.37)
                 compare(state_at(t,c,scene.anchor),state_at(t,old,scene.anchor),new_rig,old_rig,basis);
         }

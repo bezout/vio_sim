@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 namespace vio {
 struct CameraExtrinsic {
@@ -59,6 +60,8 @@ struct Config {
 };
 const std::vector<std::string>& scene_names();
 const std::vector<std::string>& trajectory_names();
+// Empty for paths defined relative to a scene anchor rather than fixed coordinates.
+std::string_view trajectory_scene(std::string_view trajectory);
 const std::vector<std::string>& preset_names();
 Config preset_config(const std::string& name);
 struct BenchmarkPreset {

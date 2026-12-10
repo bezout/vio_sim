@@ -68,7 +68,8 @@ TrajectoryStats preflight(const Config& config,const Scene& scene,const Rig& rig
 
 Simulation::Simulation(Config config,const std::filesystem::path& executable)
     : config_(prepare(std::move(config),executable)),
-      scene_(make_scene(config_.scene)),rig_(config_),cameras_(make_cameras(config_,config_.renderer=="cpu")),textures_(config_.assets,config_.scene=="lab_room"),
+      scene_(make_scene(config_.scene,config_.assets)),rig_(config_),cameras_(make_cameras(config_,config_.renderer=="cpu")),
+      textures_(TextureBank::for_scene(config_.assets,scene_)),
       imu_trajectory_(std::make_unique<TrajectoryCursor>(config_,scene_,rig_)),
       camera_trajectory_(std::make_unique<TrajectoryCursor>(config_,scene_,rig_)),
       gyro_noise_(mix_seed(config_.seed^0x696d75677972ULL)),
