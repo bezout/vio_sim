@@ -156,7 +156,7 @@ void set_option(Config& c,const std::string& key,const std::string& v) {
     S(truth_output) S(camera_model) S(imu_frame) S(scene) S(trajectory) S(difficulty) S(output) S(assets) S(texture_filter) S(format) S(motion_mode) S(motion_config) S(figure8_shape)
     D(blackout_start) D(blackout_duration) D(gravity) D(reported_focal_scale) D(reported_baseline_scale) D(reported_u0_offset) D(reported_v0_offset) D(motion_time_offset) D(motion_time_scale) D(duration) D(period) D(size) D(speed_scale) D(warmup) D(ramp) D(cooldown) D(roll_deg) D(pitch_deg) D(yaw_deg) D(yaw_offset_deg) D(yaw_turn_start) D(yaw_turn_duration) D(yaw_turn_deg) D(motion_fixed_distance) D(motion_final_hold) D(motion_move_duration)
     D(alpha) D(beta) D(camera_hz) D(imu_hz) D(baseline) D(fov_deg) D(xi) D(right_yaw_deg) D(right_roll_deg) D(clearance)
-    D(figure8_height)
+    D(figure8_height) D(rgb_time_offset_ms) D(tof_time_offset_ms)
     D(image_noise) D(extra_blur) D(brightness) D(contrast) D(gyro_noise_density) D(accel_noise_density) D(gyro_bias_rw) D(accel_bias_rw) D(sensor_blur) D(lab_vignette)
     I(width) I(height) I(threads) I(samples) I(png_compression) I(preview_count) I(depth_every) I(motion_reference_camera)
 #undef S
@@ -350,6 +350,9 @@ void validate_config(Config& c) {
     if(c.trajectory=="straight")
         require(c.warmup+c.period+c.cooldown<=c.duration,"straight trajectory requires duration >= warmup + period + cooldown");
     require(c.camera_hz>0 && c.camera_hz<=10000 && c.imu_hz>0 && c.imu_hz<=100000,"Invalid sensor rates");
+    const double max_phase_ms=std::numeric_limits<int64_t>::max()/2e6;
+    require(std::abs(c.rgb_time_offset_ms)<max_phase_ms && std::abs(c.tof_time_offset_ms)<max_phase_ms,
+            "RGB and ToF time offsets must be finite and representable in nanoseconds");
     require(sample_count(c.duration,c.imu_hz)<=100000000 && sample_count(c.duration,c.camera_hz)<=10000000,"Sequence exceeds protective sample limit");
     require(c.width>=16 && c.height>=16 && c.width<=8192 && c.height<=8192,"Image dimensions must be in [16,8192]");
     require(c.samples>=1 && c.samples<=4,"samples is the supersampling factor per axis: 1, 2, 3, or 4");
@@ -400,6 +403,7 @@ std::string dump_config(const Config& c) {
     S(truth_output) S(camera_model) S(imu_frame) S(scene) S(trajectory) S(difficulty) S(output) S(assets) S(texture_filter) S(format) S(renderer) S(motion_mode) S(motion_config) S(figure8_shape)
     X(blackout_start) X(blackout_duration) X(gravity) X(reported_focal_scale) X(reported_baseline_scale) X(reported_u0_offset) X(reported_v0_offset) X(motion_time_offset) X(motion_time_scale) X(duration) X(period) X(size) X(speed_scale) X(warmup) X(ramp) X(cooldown) X(roll_deg) X(yaw_deg) X(yaw_offset_deg) X(yaw_turn_start) X(yaw_turn_duration) X(yaw_turn_deg) X(motion_fixed_distance) X(motion_final_hold) X(motion_move_duration)
     X(profile_render) X(gpu_precompute_rays) X(gpu_postprocess)
+    X(rgb_time_offset_ms) X(tof_time_offset_ms)
     X(alpha) X(beta) X(width) X(height) X(camera_hz) X(imu_hz) X(baseline) X(xi) X(fov_deg) X(right_yaw_deg) X(right_roll_deg) X(clearance)
     X(figure8_height)
     X(image_noise) X(extra_blur) X(sensor_blur) X(brightness) X(contrast) X(gyro_noise_density) X(accel_noise_density) X(gyro_bias_rw) X(accel_bias_rw) X(lab_vignette)

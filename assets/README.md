@@ -42,17 +42,18 @@ openings to a courtyard with a ground plane and a backdrop 12 m beyond each
 façade. This distance is an estimate. `tools/office_exterior.jpg` is a
 synthesized panorama based on the visible buildings, cars and vegetation in the
 window photos. The two façades use different portions. Rebuild the bundled
-grayscale assets with Python 3 and Pillow:
+grayscale and RGB assets with Python 3 and Pillow. The RGB textures use the
+original photo colors, `tools/office_exterior_rgb.jpg`, and the Blender
+material colors for untextured surfaces:
 
 ```bash
 python3 tools/convert_office_glb.py /path/to/bureau_complet.glb assets/textures/datta_office_mesh
 ```
 
-Use `examples/datta_office_mesh.yaml` for the walkthrough. The default renderer
-uses OpenGL compute when available and falls back to CPU rendering. Both paths
-trace the same triangle hierarchy and use opaque surfaces, grayscale diffuse
-colors and a simple lighting model. The optional range and surface ID exports
+The default renderer uses OpenGL compute when available and falls back to CPU
+rendering. Both paths trace the same triangle hierarchy and use opaque
+surfaces and a simple lighting model. The optional range and surface ID exports
 use CPU geometry rays. The scene uses the source model’s estimated dimensions.
 
-`examples/datta_office_loop_walk.yaml` runs the 92-second loop-closure route,
+`examples/xvisio-fr-loop-walk.yaml` runs the 92-second loop-closure route,
 with two round trips in each room and a return to the initial desk.

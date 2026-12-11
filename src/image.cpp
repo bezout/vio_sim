@@ -10,19 +10,49 @@
 #include <stdexcept>
 
 namespace vio {
-Image8 read_png(const std::filesystem::path& file) {
+template<typename Image>
+static Image read_png_as(const std::filesystem::path& file,png_uint_32 format) {
     png_image image{}; image.version=PNG_IMAGE_VERSION;
     const auto name=file.string();
     if(!png_image_begin_read_from_file(&image,name.c_str())) throw std::runtime_error("Cannot open PNG: "+name+": "+image.message);
-    image.format=PNG_FORMAT_GRAY;
+    image.format=format;
     if(image.width>16384 || image.height>16384 || uint64_t(image.width)*image.height>100000000) {
         png_image_free(&image); throw std::runtime_error("Texture dimensions are too large");
     }
-    Image8 result{int(image.width),int(image.height),std::vector<uint8_t>(PNG_IMAGE_SIZE(image))};
+    using Pixels=decltype(Image::data);
+    Image result{int(image.width),int(image.height),Pixels(size_t(image.width)*image.height)};
     if(!png_image_finish_read(&image,nullptr,result.data.data(),0,nullptr)) {
         const std::string error=image.message; png_image_free(&image); throw std::runtime_error("Cannot decode PNG: "+error);
     }
     png_image_free(&image); return result;
+}
+Image8 read_png(const std::filesystem::path& file) {
+    return read_png_as<Image8>(file,PNG_FORMAT_GRAY);
+}
+RgbImage read_rgb_png(const std::filesystem::path& file) {
+    return read_png_as<RgbImage>(file,PNG_FORMAT_RGB);
+}
+std::array<double,3> RgbImage::sample(double u,double v,int filter) const {
+    u=std::clamp(u,0.,1.); v=std::clamp(v,0.,1.);
+    std::array<double,3> value{};
+    if(filter==0) {
+        const auto& pixel=data[size_t(v*(height-1))*width+size_t(u*(width-1))];
+        std::copy(pixel.begin(),pixel.end(),value.begin());
+        return value;
+    }
+    const double x=std::clamp(u*width-.5,0.,double(width-1));
+    const double y=std::clamp(v*height-.5,0.,double(height-1));
+    const int x0=int(x),x1=std::min(x0+1,width-1),y0=int(y),y1=std::min(y0+1,height-1);
+    const auto& a=data[size_t(y0)*width+x0];
+    const auto& b=data[size_t(y0)*width+x1];
+    const auto& c=data[size_t(y1)*width+x0];
+    const auto& d=data[size_t(y1)*width+x1];
+    for(size_t channel=0;channel<3;++channel) {
+        const double top=a[channel]+(x-x0)*(b[channel]-a[channel]);
+        const double bottom=c[channel]+(x-x0)*(d[channel]-c[channel]);
+        value[channel]=top+(y-y0)*(bottom-top);
+    }
+    return value;
 }
 static void write_gray_png(const std::filesystem::path& file,int width,int height,int bits,
                            const uint8_t* pixels,int compression) {

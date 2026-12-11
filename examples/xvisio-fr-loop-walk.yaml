@@ -9,6 +9,9 @@ duration: 92
 difficulty: easy
 camera_hz: 30
 imu_hz: 400
+# Example acquisition phases relative to the fisheyes, in milliseconds.
+rgb_time_offset_ms: 7
+tof_time_offset_ms: 19
 width: 640
 height: 400
 fov_deg: 110
@@ -16,4 +19,4 @@ baseline: 0.08
 samples: 1
 texture_filter: mipmap
 preview_count: 9
-output: output/datta_office_loop_walk
+output: output/xvisio-fr-loop-walk

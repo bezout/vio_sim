@@ -429,11 +429,31 @@ Image8 finish_image(std::vector<float> values,const Config& config,uint64_t seed
     return image;
 }
 
+class CurrentGpuContext {
+public:
+    CurrentGpuContext(EGLDisplay display,EGLSurface surface,EGLContext context):display_(display) {
+        if(!eglMakeCurrent(display,surface,surface,context))
+            throw std::runtime_error("Cannot activate VioSim GPU context");
+    }
+    ~CurrentGpuContext() { eglMakeCurrent(display_,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT); }
+
+    CurrentGpuContext(const CurrentGpuContext&)=delete;
+    CurrentGpuContext& operator=(const CurrentGpuContext&)=delete;
+
+private:
+    EGLDisplay display_;
+};
+
 } // namespace
 
 struct GpuRenderer::Impl {
     EGLDisplay display=EGL_NO_DISPLAY; EGLContext context=EGL_NO_CONTEXT; EGLSurface surface=EGL_NO_SURFACE;
     GLuint program=0,texture_array=0,output_texture=0;
+    GLuint rgbd_program=0,rgbd_center_rays=0,rgbd_colors=0,rgbd_atlas=0,rgbd_rgb=0,rgbd_depth=0;
+    GLuint rgbd_ray_buffer=0;
+    GLint rgbd_with_rgb=-1,rgbd_with_depth=-1;
+    std::array<GLint,4> rgbd_pose{};
+    std::array<int,3> mesh_offsets{};
     // The box shader stores geometry and materials. The mesh shader stores
     // BVH nodes and triangle data in the same two binding slots.
     std::array<GLuint,2> scene_buffers{};
@@ -447,9 +467,14 @@ struct GpuRenderer::Impl {
     using Clock=std::chrono::steady_clock;
     mutable std::mutex profile_mutex;
     uint64_t profile_count=0;
-    // Profiling explicitly waits before readback to distinguish GPU waiting
-    // from transfer. All durations are host elapsed time, not hardware timers.
+    // Measure GPU completion and readback separately when profiling is enabled.
     std::array<double,6> profile_sum{},profile_max{};
+    enum GpuStage { FisheyeRender, FisheyePostprocess, RgbRender, TofRender, RgbTofRender, GpuStageCount };
+    struct StageTiming {
+        uint64_t count=0;
+        double sum=0, maximum=0;
+    };
+    std::array<StageTiming,GpuStageCount> gpu_timings{};
     std::array<GLuint,6> ray_buffers{};
     size_t ray_bytes=0;
     const bool mesh_scene;
@@ -468,6 +493,13 @@ struct GpuRenderer::Impl {
         for(size_t i=0;i<profile_sum.size();++i) {
             out<<' '<<names[i]<<'='<<(profile_count?profile_sum[i]/profile_count:0)<<'/'<<profile_max[i];
         }
+        const char* gpu_names[]={"fisheye_render","fisheye_postprocess","rgb_render","tof_render","rgb_tof_render"};
+        for(size_t i=0;i<gpu_timings.size();++i) {
+            const auto& timing=gpu_timings[i];
+            if(timing.count)
+                out<<" gpu_"<<gpu_names[i]<<"_wait_ms="<<timing.sum/timing.count<<'/'<<timing.maximum
+                   <<" ("<<timing.count<<')';
+        }
         return out.str();
     }
 
@@ -482,10 +514,21 @@ struct GpuRenderer::Impl {
     PFNGLGENBUFFERSPROC GenBuffers{}; PFNGLBINDBUFFERPROC BindBuffer{}; PFNGLBUFFERDATAPROC BufferData{};
     PFNGLBINDBUFFERBASEPROC BindBufferBase{}; PFNGLDELETEBUFFERSPROC DeleteBuffers{}; PFNGLBINDIMAGETEXTUREPROC BindImageTexture{};
     PFNGLDISPATCHCOMPUTEPROC DispatchCompute{}; PFNGLMEMORYBARRIERPROC MemoryBarrier{}; PFNGLGETTEXIMAGEPROC GetTexImage{};
-    PFNGLGETSTRINGPROC GetString{}; PFNGLPIXELSTOREIPROC PixelStorei{};
+    PFNGLGETSTRINGPROC GetString{}; PFNGLPIXELSTOREIPROC PixelStorei{}; PFNGLGETERRORPROC GetError{};
     PFNGLGETINTEGER64VPROC GetInteger64v{};
     PFNGLFINISHPROC Finish{};
     PFNGLUNIFORM2UIVPROC Uniform2uiv{};
+    double profile_gpu_wait(GpuStage stage) {
+        const auto start=Clock::now();
+        Finish();
+        const double milliseconds=ms(start,Clock::now());
+        std::lock_guard<std::mutex> lock(profile_mutex);
+        auto& timing=gpu_timings[stage];
+        ++timing.count;
+        timing.sum+=milliseconds;
+        timing.maximum=std::max(timing.maximum,milliseconds);
+        return milliseconds;
+    }
 
     Impl(const std::vector<Camera>& cameras,const Scene& scene,const TextureBank& textures,const Config& config_):config(config_),calibration_count(cameras.size()),mesh_scene(bool(scene.mesh)) {
         if(cameras.empty() || cameras.size()>6 || config.camera_count>6)
@@ -556,7 +599,7 @@ struct GpuRenderer::Impl {
         LOAD(GenTextures);LOAD(BindTexture);LOAD(TexStorage3D);LOAD(TexSubImage3D);LOAD(TexParameteri);LOAD(DeleteTextures);LOAD(ActiveTexture);
         LOAD(GenBuffers);LOAD(BindBuffer);LOAD(BufferData);LOAD(BindBufferBase);LOAD(DeleteBuffers);
         LOAD(BindImageTexture);LOAD(DispatchCompute);LOAD(MemoryBarrier);LOAD(GetTexImage);LOAD(GetString);LOAD(PixelStorei);
-        LOAD(GetInteger64v);LOAD(Finish);LOAD(Uniform2uiv);
+        LOAD(GetInteger64v);LOAD(GetError);LOAD(Finish);LOAD(Uniform2uiv);
     }
 #undef LOAD
 
@@ -636,13 +679,18 @@ struct GpuRenderer::Impl {
         bind_scene_buffers();
     }
 
+    void set_mesh_uniforms(GLuint target_program) {
+        Uniform1i(location("triangle_offset",target_program),mesh_offsets[0]);
+        Uniform1i(location("material_offset",target_program),mesh_offsets[1]);
+        Uniform1i(location("uv_offset",target_program),mesh_offsets[2]);
+    }
+
     void upload_scene(const Scene& scene) {
         if(scene.mesh) {
             const auto data=scene.mesh->gpu_data();
+            mesh_offsets={data.triangle_offset,data.material_offset,data.uv_offset};
             upload_scene_buffers(data.nodes,data.geometry);
-            Uniform1i(location("triangle_offset"),data.triangle_offset);
-            Uniform1i(location("material_offset"),data.material_offset);
-            Uniform1i(location("uv_offset"),data.uv_offset);
+            set_mesh_uniforms(program);
             return;
         }
         const auto groups=group_scene_boxes(scene.boxes);
@@ -751,7 +799,7 @@ struct GpuRenderer::Impl {
         TexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_MIN_FILTER,GL_NEAREST);TexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
     }
 
-    GLint location(const char* uniform) { GLint result=GetUniformLocation(program,uniform);if(result<0) throw std::runtime_error(std::string("Missing VioSim GPU uniform ")+uniform);return result; }
+    GLint location(const char* uniform,GLuint shader=0) { GLint result=GetUniformLocation(shader?shader:program,uniform);if(result<0) throw std::runtime_error(std::string("Missing VioSim GPU uniform ")+uniform);return result; }
     void cache_dynamic_uniforms() {
         camera_count_location=location("camera_count");pose_p_location=location("pose_p[0]");
         pose_r0_location=location("pose_r0[0]");pose_r1_location=location("pose_r1[0]");pose_r2_location=location("pose_r2[0]");
@@ -809,6 +857,11 @@ struct GpuRenderer::Impl {
         Uniform3fv(pose_r2_location,count,rotations2.data());
     }
 
+    void read_texture(GLuint texture,GLenum format,GLenum type,void* data) {
+        BindTexture(GL_TEXTURE_2D_ARRAY,texture);
+        GetTexImage(GL_TEXTURE_2D_ARRAY,0,format,type,data);
+    }
+
     std::vector<Image8> render(const std::vector<Pose>& poses,const std::vector<uint64_t>& seeds,const std::vector<size_t>& cameras) {
         if(poses.empty() || poses.size()>size_t(output_layers) || poses.size()!=seeds.size()) throw std::invalid_argument("VioSim GPU expects poses within output capacity and matching seeds");
         if(!cameras.empty() && cameras.size()!=poses.size()) throw std::invalid_argument("GPU camera selection must match poses");
@@ -828,39 +881,38 @@ struct GpuRenderer::Impl {
             std::lock_guard<std::mutex> lock(mutex);
             const auto acquired=profiling?Clock::now():Clock::time_point{};
             if(profiling) timings[0]=ms(wait_start,acquired);
-            if(!eglMakeCurrent(display,surface,surface,context)) throw std::runtime_error("Cannot activate VioSim GPU context for rendering");
-            try {
-                UseProgram(program);Uniform1i(camera_count_location,GLint(poses.size()));
-                for(size_t i=0;i<poses.size();++i) Uniform1i(camera_indices_location[i],GLint(indices[i]));
-                set_pose_uniforms(poses);
-                ActiveTexture(GL_TEXTURE0);BindTexture(GL_TEXTURE_2D_ARRAY,texture_array);BindImageTexture(0,output_texture,0,GL_TRUE,0,GL_WRITE_ONLY,GL_R32F);
-                bind_scene_buffers();
-                for(size_t i=0;i<ray_buffers.size();++i)
-                    BindBufferBase(GL_SHADER_STORAGE_BUFFER,GLuint(i),ray_buffers[i%calibration_count]);
-                DispatchCompute(GLuint((config.width+7)/8),GLuint((config.height+7)/8),GLuint(poses.size()));
-                MemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT|GL_TEXTURE_UPDATE_BARRIER_BIT);
-                if(config.gpu_postprocess) postprocess(seeds);
-                if(profiling) {
-                    const auto wait_start=Clock::now();timings[1]=ms(acquired,wait_start);
-                    Finish();timings[2]=ms(wait_start,Clock::now());
-                }
-                const auto read_start=profiling?Clock::now():Clock::time_point{};
-                PixelStorei(GL_PACK_ALIGNMENT,1);
-                if(config.gpu_postprocess) {
-                    BindTexture(GL_TEXTURE_2D_ARRAY,byte_texture);
-                    GetTexImage(GL_TEXTURE_2D_ARRAY,0,GL_RED_INTEGER,GL_UNSIGNED_BYTE,all_bytes.data());
-                } else {
-                    BindTexture(GL_TEXTURE_2D_ARRAY,output_texture);
-                    GetTexImage(GL_TEXTURE_2D_ARRAY,0,GL_RED,GL_FLOAT,all_values.data());
-                }
-                if(profiling) {
-                    timings[3]=ms(read_start,Clock::now());
-                }
-            } catch(...) {
-                eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
-                throw;
+            const CurrentGpuContext active_context(display,surface,context);
+            UseProgram(program);Uniform1i(camera_count_location,GLint(poses.size()));
+            for(size_t i=0;i<poses.size();++i) Uniform1i(camera_indices_location[i],GLint(indices[i]));
+            set_pose_uniforms(poses);
+            ActiveTexture(GL_TEXTURE0);BindTexture(GL_TEXTURE_2D_ARRAY,texture_array);BindImageTexture(0,output_texture,0,GL_TRUE,0,GL_WRITE_ONLY,GL_R32F);
+            bind_scene_buffers();
+            for(size_t i=0;i<ray_buffers.size();++i)
+                BindBufferBase(GL_SHADER_STORAGE_BUFFER,GLuint(i),ray_buffers[i%calibration_count]);
+            DispatchCompute(GLuint((config.width+7)/8),GLuint((config.height+7)/8),GLuint(poses.size()));
+            MemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT|GL_TEXTURE_UPDATE_BARRIER_BIT);
+            if(profiling) {
+                timings[1]=ms(acquired,Clock::now());
+                timings[2]=profile_gpu_wait(FisheyeRender);
             }
-            eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
+            if(config.gpu_postprocess) {
+                const auto post_start=profiling?Clock::now():Clock::time_point{};
+                postprocess(seeds);
+                if(profiling) {
+                    timings[1]+=ms(post_start,Clock::now());
+                    timings[2]+=profile_gpu_wait(FisheyePostprocess);
+                }
+            }
+            const auto read_start=profiling?Clock::now():Clock::time_point{};
+            PixelStorei(GL_PACK_ALIGNMENT,1);
+            if(config.gpu_postprocess) {
+                read_texture(byte_texture,GL_RED_INTEGER,GL_UNSIGNED_BYTE,all_bytes.data());
+            } else {
+                read_texture(output_texture,GL_RED,GL_FLOAT,all_values.data());
+            }
+            if(profiling) {
+                timings[3]=ms(read_start,Clock::now());
+            }
         }
         const auto post_start=profiling?Clock::now():Clock::time_point{};
         std::vector<Image8> images;images.reserve(poses.size());
@@ -877,19 +929,134 @@ struct GpuRenderer::Impl {
         return images;
     }
 
+    void upload_rgb_atlas(const TriangleMesh::Colors& colors) {
+        int width=0,height=0;
+        std::vector<std::array<float,4>> metadata;
+        for(const auto& m:colors.materials)
+            metadata.push_back({m[0]/255.f,m[1]/255.f,m[2]/255.f,0});
+        for(const auto& image:colors.textures) {
+            width=std::max(width,image.width);
+            height=std::max(height,image.height);
+            metadata.push_back({float(image.width),float(image.height),0,0});
+        }
+        GenTextures(1,&rgbd_atlas);
+        BindTexture(GL_TEXTURE_2D_ARRAY,rgbd_atlas);
+        TexStorage3D(GL_TEXTURE_2D_ARRAY,1,GL_RGB8,width,height,GLsizei(colors.textures.size()));
+        PixelStorei(GL_UNPACK_ALIGNMENT,1);
+        for(size_t i=0;i<colors.textures.size();++i) {
+            const auto& image=colors.textures[i];
+            TexSubImage3D(GL_TEXTURE_2D_ARRAY,0,0,0,GLint(i),image.width,image.height,1,
+                          GL_RGB,GL_UNSIGNED_BYTE,image.data.data());
+        }
+        TexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        TexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+        GenBuffers(1,&rgbd_colors);
+        BindBuffer(GL_SHADER_STORAGE_BUFFER,rgbd_colors);
+        BufferData(GL_SHADER_STORAGE_BUFFER,GLsizeiptr(metadata.size()*sizeof(metadata.front())),metadata.data(),GL_STATIC_DRAW);
+        Uniform1i(location("palette_size",rgbd_program),GLint(colors.materials.size()));
+    }
+
+    void prepare_rgbd(const Camera& camera,size_t calibration,const Scene& scene,const std::filesystem::path& colors) {
+        std::lock_guard<std::mutex> lock(mutex);
+        const CurrentGpuContext active_context(display,surface,context);
+        const std::string source="#version 430\n#define RGBD\n#define MESH_MAX_TREE_DEPTH "+
+            std::to_string(GpuMeshData::max_tree_depth)+"\n"+mesh_shader+rgbd_shader;
+        rgbd_program=build_program(source.c_str());
+        UseProgram(rgbd_program);
+        const auto loc=[&](const char* name){return location(name,rgbd_program);};
+        set_mesh_uniforms(rgbd_program);
+        Uniform1i(loc("width"),camera.width);
+        Uniform1i(loc("height"),camera.height);
+        Uniform1i(loc("nearest"),config.texture_filter=="nearest");
+        Uniform1i(loc("distance_shading"),config.distance_shading);
+        rgbd_pose={loc("origin"),loc("r0"),loc("r1"),loc("r2")};
+        rgbd_with_rgb=loc("with_rgb");
+        rgbd_with_depth=loc("with_depth");
+        if(camera.samples==1 && ray_bytes) {
+            rgbd_ray_buffer=ray_buffers.at(calibration);
+        } else {
+            // ToF and RGB use one center ray even if the fisheyes supersample.
+            std::vector<std::array<float,4>> rays;
+            GLint64 limit=0;
+            GetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE,&limit);
+            if(size_t(camera.width)*camera.height*sizeof(rays.front())>size_t(limit))
+                throw std::runtime_error("VioSim RGB-D ray cache exceeds the GPU storage buffer limit");
+            rays.reserve(size_t(camera.width)*camera.height);
+            for(int y=0;y<camera.height;++y) for(int x=0;x<camera.width;++x) {
+                const auto ray=camera.unproject(x,y);
+                rays.push_back({float(ray.x),float(ray.y),float(ray.z),0});
+            }
+            GenBuffers(1,&rgbd_center_rays);
+            BindBuffer(GL_SHADER_STORAGE_BUFFER,rgbd_center_rays);
+            BufferData(GL_SHADER_STORAGE_BUFFER,GLsizeiptr(rays.size()*sizeof(rays.front())),rays.data(),GL_STATIC_DRAW);
+            rgbd_ray_buffer=rgbd_center_rays;
+        }
+        const auto allocate=[&](GLuint& texture,GLenum format) {
+            GenTextures(1,&texture);
+            BindTexture(GL_TEXTURE_2D_ARRAY,texture);
+            TexStorage3D(GL_TEXTURE_2D_ARRAY,1,format,camera.width,camera.height,1);
+        };
+        if(!colors.empty()) {
+            upload_rgb_atlas(scene.mesh->load_colors(colors));
+            allocate(rgbd_rgb,GL_RGBA8);
+        }
+        allocate(rgbd_depth,GL_R32F);
+        if(const auto error=GetError();error!=GL_NO_ERROR)
+            throw std::runtime_error("Cannot initialize VioSim RGB-D GPU storage, GL error "+std::to_string(error));
+    }
+
+    RgbdImage render_rgbd(const Pose& pose,bool rgb,bool depth) {
+        const size_t count=size_t(config.width)*config.height;
+        RgbdImage result;
+        if(rgb) result.rgb={config.width,config.height,std::vector<std::array<uint8_t,3>>(count)};
+        if(depth) result.depth.resize(count);
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            const CurrentGpuContext active_context(display,surface,context);
+            UseProgram(rgbd_program);
+            const float p[]={float(pose.p.x),float(pose.p.y),float(pose.p.z)};
+            Uniform3fv(rgbd_pose[0],1,p);
+            for(int i=0;i<3;++i) {
+                const float row[]={float(pose.R(i,0)),float(pose.R(i,1)),float(pose.R(i,2))};
+                Uniform3fv(rgbd_pose[i+1],1,row);
+            }
+            Uniform1i(rgbd_with_rgb,rgb);
+            Uniform1i(rgbd_with_depth,depth);
+            ActiveTexture(GL_TEXTURE0);
+            BindTexture(GL_TEXTURE_2D_ARRAY,rgbd_atlas);
+            BindBufferBase(GL_SHADER_STORAGE_BUFFER,0,rgbd_ray_buffer);
+            BindBufferBase(GL_SHADER_STORAGE_BUFFER,1,rgbd_colors);
+            bind_scene_buffers();
+            BindImageTexture(0,rgbd_rgb,0,GL_TRUE,0,GL_WRITE_ONLY,GL_RGBA8);
+            BindImageTexture(1,rgbd_depth,0,GL_TRUE,0,GL_WRITE_ONLY,GL_R32F);
+            DispatchCompute(GLuint((config.width+7)/8),GLuint((config.height+7)/8),1);
+            MemoryBarrier(GL_TEXTURE_UPDATE_BARRIER_BIT);
+            if(config.profile_render) profile_gpu_wait(rgb?(depth?RgbTofRender:RgbRender):TofRender);
+            PixelStorei(GL_PACK_ALIGNMENT,1);
+            if(rgb) read_texture(rgbd_rgb,GL_RGB,GL_UNSIGNED_BYTE,result.rgb.data.data());
+            if(depth) read_texture(rgbd_depth,GL_RED,GL_FLOAT,result.depth.data());
+        }
+        return result;
+    }
+
     void cleanup() noexcept {
         if(display==EGL_NO_DISPLAY) return;
         if(context!=EGL_NO_CONTEXT && surface!=EGL_NO_SURFACE) eglMakeCurrent(display,surface,surface,context);
         if(DeleteBuffers) {
             DeleteBuffers(GLsizei(scene_buffers.size()),scene_buffers.data());
             DeleteBuffers(GLsizei(calibration_count),ray_buffers.data());
+            const std::array<GLuint,3> buffers={kernel_buffer,rgbd_center_rays,rgbd_colors};
+            DeleteBuffers(GLsizei(buffers.size()),buffers.data());
         }
-        if(DeleteTextures) { if(texture_array)DeleteTextures(1,&texture_array);if(output_texture)DeleteTextures(1,&output_texture); }
-        if(DeleteProgram && program)DeleteProgram(program);
-        if(DeleteProgram && post_program)DeleteProgram(post_program);
-        if(DeleteBuffers && kernel_buffer)DeleteBuffers(1,&kernel_buffer);
-        if(DeleteTextures && blur_texture)DeleteTextures(1,&blur_texture);
-        if(DeleteTextures && byte_texture)DeleteTextures(1,&byte_texture);
+        if(DeleteTextures) {
+            const std::array<GLuint,7> textures={texture_array,output_texture,blur_texture,byte_texture,
+                                                rgbd_atlas,rgbd_rgb,rgbd_depth};
+            DeleteTextures(GLsizei(textures.size()),textures.data());
+        }
+        if(DeleteProgram) {
+            for(GLuint shader:{program,post_program,rgbd_program})
+                if(shader) DeleteProgram(shader);
+        }
         eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
         if(context!=EGL_NO_CONTEXT) eglDestroyContext(display,context);
         if(surface!=EGL_NO_SURFACE) eglDestroySurface(display,surface);
@@ -904,12 +1071,22 @@ GpuRenderer::GpuRenderer(const std::vector<Camera>& cameras,const Scene& scene,c
     :impl_(std::make_unique<Impl>(cameras,scene,textures,config)) {}
 GpuRenderer::~GpuRenderer()=default;
 std::vector<Image8> GpuRenderer::render(const std::vector<Pose>& poses,const std::vector<uint64_t>& seeds,const std::vector<size_t>& cameras) const { return impl_->render(poses,seeds,cameras); }
+void GpuRenderer::prepare_rgbd(const Camera& camera,size_t calibration,const Scene& scene,const std::filesystem::path& colors) {
+    impl_->prepare_rgbd(camera,calibration,scene,colors);
+}
+RgbdImage GpuRenderer::render_rgbd(const Pose& pose,bool rgb,bool depth) const { return impl_->render_rgbd(pose,rgb,depth); }
 const std::string& GpuRenderer::device_name() const { return impl_->name; }
 std::string GpuRenderer::profile() const { return impl_->profile(); }
 
 #else
 
 struct GpuRenderer::Impl {};
+void GpuRenderer::prepare_rgbd(const Camera&,size_t,const Scene&,const std::filesystem::path&) {
+    throw std::runtime_error("VioSim GPU renderer is not available in this build");
+}
+RgbdImage GpuRenderer::render_rgbd(const Pose&,bool,bool) const {
+    throw std::runtime_error("VioSim GPU renderer is not available in this build");
+}
 std::string GpuRenderer::profile() const { return {}; }
 GpuRenderer::GpuRenderer(const Camera&,const Scene&,const TextureBank&,const Config&) { throw std::runtime_error("VioSim GPU renderer is not available in this build"); }
 GpuRenderer::GpuRenderer(const std::vector<Camera>&,const Scene&,const TextureBank&,const Config&) { throw std::runtime_error("VioSim GPU renderer is not available in this build"); }

@@ -1,5 +1,4 @@
 #include "viosim/renderer.hpp"
-#include "viosim/mesh_scene.hpp"
 #include "viosim/lab_room.hpp"
 #include "viosim/datta_office.hpp"
 namespace vio {
@@ -100,6 +99,18 @@ std::vector<float> GeometryRenderer::render_depth(const Scene& scene,const Pose&
         if(ray.z>0) depth[i]=float(hit.distance*ray.z);
     });
     return depth;
+}
+RgbdImage GeometryRenderer::render_rgbd(const Scene& scene,const Pose& pose,const Config& config,
+                                       const TriangleMesh::Colors& colors,bool with_depth) const {
+    const size_t count=rays_.size();
+    RgbdImage frame{{width_,height_,std::vector<std::array<uint8_t,3>>(count)},{}};
+    if(with_depth) frame.depth.resize(count);
+    const int filter=config.texture_filter=="nearest"?0:1;
+    trace(scene,pose,[&](size_t i,const Vec3& ray,const Hit& hit) {
+        frame.rgb.data[i]=scene.mesh->color(hit,colors,filter,config.distance_shading);
+        if(with_depth && ray.z>0) frame.depth[i]=float(hit.distance*ray.z);
+    });
+    return frame;
 }
 GeometryImage render_geometry(const Camera& cam,const Scene& scene,const Pose& pose) {
     return GeometryRenderer(cam).render_geometry(scene,pose);

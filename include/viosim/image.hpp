@@ -1,15 +1,23 @@
 #pragma once
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <string>
 #include <vector>
 namespace vio {
 struct Image8 { int width=0,height=0; std::vector<uint8_t> data; };
+struct RgbImage {
+    static_assert(sizeof(std::array<uint8_t,3>)==3,"RGB pixels must be tightly packed");
+    int width=0,height=0;
+    std::vector<std::array<uint8_t,3>> data;
+    std::array<double,3> sample(double u,double v,int filter) const;
+};
 struct SurfaceIdImage {
     int width=0,height=0,png_bit_depth=8;
     std::vector<uint16_t> data;
 };
 Image8 read_png(const std::filesystem::path&);
+RgbImage read_rgb_png(const std::filesystem::path&);
 void write_png(const std::filesystem::path&,const Image8&,int compression=1);
 void write_png(const std::filesystem::path&,const SurfaceIdImage&,int compression=1);
 void write_pgm(const std::filesystem::path&,const Image8&);

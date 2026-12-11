@@ -10,11 +10,17 @@ struct GpuMeshData {
 
 class TriangleMesh {
 public:
+    struct Colors {
+        std::vector<RgbImage> textures;
+        std::vector<std::array<uint8_t,3>> materials;
+    };
     explicit TriangleMesh(const std::filesystem::path& file);
+    Colors load_colors(const std::filesystem::path& directory) const;
     GpuMeshData gpu_data() const;
     Hit trace(Vec3 origin,Vec3 direction) const;
     bool clear(Vec3 point,double margin) const;
     double intensity(const Hit&,const TextureBank&,int filter) const;
+    std::array<uint8_t,3> color(const Hit&,const Colors&,int filter,bool distance_shading) const;
     int texture_count() const { return texture_count_; }
     size_t surface_count() const { return groups_.size(); }
 
@@ -32,5 +38,8 @@ private:
     int texture_count_;
     uint32_t build(uint32_t begin,uint32_t end,int depth);
     Vec3 point(uint32_t i) const;
+    std::array<double,2> uv(const Triangle&,const Hit&) const;
+    double light_gain(const Triangle&,const Hit&) const;
 };
+
 } // namespace vio

@@ -1,7 +1,8 @@
 #pragma once
 #include "camera.hpp"
-#include "scene.hpp"
+#include "mesh_scene.hpp"
 namespace vio {
+struct RgbdImage { RgbImage rgb; std::vector<float> depth; };
 struct GeometryImage { std::vector<float> range; SurfaceIdImage surface_id; };
 int surface_id_png_depth(const Scene&);
 Image8 render(const Camera&,const Scene&,const TextureBank&,const Pose&,const Config&,uint64_t seed);
@@ -11,6 +12,7 @@ public:
     explicit GeometryRenderer(const Camera&);
     GeometryImage render_geometry(const Scene&,const Pose&) const;
     std::vector<float> render_depth(const Scene&,const Pose&) const;
+    RgbdImage render_rgbd(const Scene&,const Pose&,const Config&,const TriangleMesh::Colors&,bool with_depth) const;
 
 private:
     template<typename Store>

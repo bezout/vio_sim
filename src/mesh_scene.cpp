@@ -197,20 +197,34 @@ GpuMeshData TriangleMesh::gpu_data() const {
         data.nodes.push_back({float(b.lo.x),float(b.lo.y),float(b.lo.z),node.right?float(node.axis):float(node.begin)});
         data.nodes.push_back({float(b.hi.x),float(b.hi.y),float(b.hi.z),node.right?-float(node.right):float(node.end)});
     }
-    for(size_t i=0;i<vertices_.size();++i) {
+    // Order GPU vertices by their first use in the BVH's triangle order to
+    // keep the vertices used by neighboring leaves close in memory.
+    constexpr auto unassigned=std::numeric_limits<uint32_t>::max();
+    std::vector<uint32_t> vertex_indices(vertices_.size(),unassigned);
+    std::vector<uint32_t> vertex_order;
+    vertex_order.reserve(vertices_.size());
+    for(const auto& triangle:triangles_) {
+        for(const auto vertex:triangle.vertex) {
+            if(vertex_indices[vertex]!=unassigned) continue;
+            vertex_indices[vertex]=uint32_t(vertex_order.size());
+            vertex_order.push_back(vertex);
+        }
+    }
+    for(const auto i:vertex_order) {
         const auto& p=vertices_[i].position;
         data.geometry.push_back({p[0],p[1],p[2],vertex_light_.empty()?-1.f:vertex_light_[i]});
     }
     data.triangle_offset=int(data.geometry.size());
     for(const auto& t:triangles_)
-        data.geometry.push_back({float(t.vertex[0]),float(t.vertex[1]),float(t.vertex[2]),float(groups_[t.group])});
+        data.geometry.push_back({float(vertex_indices[t.vertex[0]]),float(vertex_indices[t.vertex[1]]),
+                                 float(vertex_indices[t.vertex[2]]),float(groups_[t.group])});
     data.material_offset=int(data.geometry.size());
     for(const auto& m:materials_)
         data.geometry.push_back({float(m.texture),m.gray,m.emissive,0});
     data.uv_offset=int(data.geometry.size());
-    for(size_t i=0;i<vertices_.size();i+=2) {
-        const auto& a=vertices_[i].uv;
-        const auto& b=vertices_[std::min(i+1,vertices_.size()-1)].uv;
+    for(size_t i=0;i<vertex_order.size();i+=2) {
+        const auto& a=vertices_[vertex_order[i]].uv;
+        const auto& b=vertices_[vertex_order[std::min(i+1,vertex_order.size()-1)]].uv;
         data.geometry.push_back({a[0],a[1],b[0],b[1]});
     }
     return data;
@@ -277,28 +291,66 @@ bool TriangleMesh::clear(Vec3 point_,double margin) const {
     return true;
 }
 
+TriangleMesh::Colors TriangleMesh::load_colors(const std::filesystem::path& directory) const {
+    const auto palette=directory/"materials.rgb";
+    std::ifstream input(palette,std::ios::binary);
+    Colors colors;
+    colors.materials.resize(materials_.size());
+    if(!input.read(reinterpret_cast<char*>(colors.materials.data()),3*colors.materials.size()) ||
+       input.peek()!=std::char_traits<char>::eof())
+        throw std::runtime_error("Missing or invalid VioSim RGB materials: "+palette.string());
+    for(int i=0;i<texture_count_;++i)
+        colors.textures.push_back(read_rgb_png(directory/("rgb_"+std::to_string(i)+".png")));
+    return colors;
+}
+
+std::array<double,2> TriangleMesh::uv(const Triangle& t,const Hit& hit) const {
+    const auto& a=vertices_[t.vertex[0]].uv;
+    const auto& b=vertices_[t.vertex[1]].uv;
+    const auto& c=vertices_[t.vertex[2]].uv;
+    return {a[0]+hit.u*(b[0]-a[0])+hit.v*(c[0]-a[0]),
+            a[1]+hit.u*(b[1]-a[1])+hit.v*(c[1]-a[1])};
+}
+
+double TriangleMesh::light_gain(const Triangle& t,const Hit& hit) const {
+    if(vertex_light_.empty()) {
+        const Vec3 a=point(t.vertex[0]);
+        const Vec3 normal=normalized(cross(point(t.vertex[1])-a,point(t.vertex[2])-a));
+        return .80+.15*std::max(0.,normal.z)+.09*std::abs(normal.y);
+    }
+    const double a=vertex_light_[t.vertex[0]];
+    return a+hit.u*(vertex_light_[t.vertex[1]]-a)+hit.v*(vertex_light_[t.vertex[2]]-a);
+}
+
 double TriangleMesh::intensity(const Hit& hit,const TextureBank& bank,int filter) const {
     const auto& t=triangles_[size_t(hit.triangle)];
     const auto& material=materials_[groups_[t.group]];
     if(material.emissive>0.75) return 250;
     double gray=material.gray;
     if(material.texture>=0) {
-        const auto& a=vertices_[t.vertex[0]].uv;
-        const auto& b=vertices_[t.vertex[1]].uv;
-        const auto& c=vertices_[t.vertex[2]].uv;
-        const double u=a[0]+hit.u*(b[0]-a[0])+hit.v*(c[0]-a[0]);
-        const double v=a[1]+hit.u*(b[1]-a[1])+hit.v*(c[1]-a[1]);
+        const auto [u,v]=uv(t,hit);
         gray*=bank.textures[size_t(material.texture)].sample(u,v,0,filter,false)/255;
     }
-    double gain;
-    if(vertex_light_.empty()) {
-        const Vec3 a=point(t.vertex[0]);
-        const Vec3 normal=normalized(cross(point(t.vertex[1])-a,point(t.vertex[2])-a));
-        gain=.80+.15*std::max(0.,normal.z)+.09*std::abs(normal.y);
-    } else {
-        const double a=vertex_light_[t.vertex[0]];
-        gain=a+hit.u*(vertex_light_[t.vertex[1]]-a)+hit.v*(vertex_light_[t.vertex[2]]-a);
+    return gray*light_gain(t,hit)+std::min(70.,70.*material.emissive);
+}
+
+std::array<uint8_t,3> TriangleMesh::color(const Hit& hit,const Colors& colors,int filter,bool distance_shading) const {
+    const auto& t=triangles_[size_t(hit.triangle)];
+    const auto index=groups_[t.group];
+    const auto& material=materials_[index];
+    std::array<double,3> texture{255.,255.,255.};
+    if(material.texture>=0) {
+        const auto [u,v]=uv(t,hit);
+        texture=colors.textures[size_t(material.texture)].sample(u,v,filter);
     }
-    return gray*gain+std::min(70.,70.*material.emissive);
+    const double gain=light_gain(t,hit);
+    const double emission=std::min(70.,70.*material.emissive);
+    const double attenuation=distance_shading?std::clamp(1-.02*hit.distance,.75,1.0):1.;
+    std::array<uint8_t,3> rgb{};
+    for(size_t c=0;c<rgb.size();++c) {
+        const double value=material.emissive>.75?250.:texture[c]*colors.materials[index][c]/255.*gain+emission;
+        rgb[c]=uint8_t(std::clamp(std::lround(attenuation*value),0L,255L));
+    }
+    return rgb;
 }
 } // namespace vio

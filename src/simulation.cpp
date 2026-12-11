@@ -103,6 +103,21 @@ std::string Simulation::render_profile() const {
     return gpu_renderer_ ? gpu_renderer_->profile() : std::string();
 }
 
+Pose Simulation::camera_pose_at(int64_t elapsed_ns,size_t camera_index) {
+    const auto body=camera_trajectory_->at(double(elapsed_ns)*1e-9);
+    return rig_.camera_pose(body.p,body.R,camera_index);
+}
+
+bool Simulation::prepare_gpu_rgbd(size_t camera_index,const std::filesystem::path& color_directory) {
+    if(!gpu_renderer_ || !scene_.mesh) return false;
+    gpu_renderer_->prepare_rgbd(camera(camera_index),cameras_.size()==1?0:camera_index,scene_,color_directory);
+    return true;
+}
+
+RgbdImage Simulation::render_gpu_rgbd(const Pose& pose,bool rgb,bool depth) {
+    return gpu_renderer_->render_rgbd(pose,rgb,depth);
+}
+
 ImuSample Simulation::next_imu() {
     const double dt=1/config_.imu_hz,sdt=std::sqrt(dt);
     const int64_t index=next_imu_index_++;

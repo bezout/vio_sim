@@ -56,6 +56,9 @@ public:
     std::string render_profile() const;
     CameraGroup prepare_camera_group(int64_t index,const std::vector<size_t>& cameras={});
     CameraGroup render_camera_group(CameraGroup group) const;
+    Pose camera_pose_at(int64_t elapsed_ns,size_t camera_index);
+    bool prepare_gpu_rgbd(size_t camera_index,const std::filesystem::path& color_directory);
+    RgbdImage render_gpu_rgbd(const Pose&,bool rgb,bool depth);
 
 private:
     Config config_;

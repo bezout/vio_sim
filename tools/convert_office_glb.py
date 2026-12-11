@@ -11,6 +11,10 @@ from office_lighting import OfficeLighting, vertex_normals
 from office_photos import OfficePhotos, RACK_SIDES
 
 
+def srgb(linear):
+    return 255*(1.055*math.pow(linear,1/2.4)-.055 if linear > .00313 else 12.92*linear)
+
+
 def convert(source, output):
     with source.open("rb") as stream:
         magic, version, _ = struct.unpack("<4sII", stream.read(12))
@@ -133,11 +137,16 @@ def convert(source, output):
     for i, image in enumerate(doc["images"]):
         view = doc["bufferViews"][image["bufferView"]]
         start = view.get("byteOffset", 0)
-        Image.open(io.BytesIO(binary[start:start+view["byteLength"]])).convert("L").save(output/f"image_{i}.png")
-    baked = photos.finish()
+        with Image.open(io.BytesIO(binary[start:start+view["byteLength"]])) as image:
+            image.convert("L").save(output/f"image_{i}.png")
+            image.convert("RGB").save(output/f"rgb_{i}.png")
+    baked = photos.finish("L")
     for i, image in enumerate(baked, len(doc["images"])):
         image.save(output/f"image_{i}.png")
+    for i, image in enumerate(photos.finish("RGB"), len(doc["images"])):
+        image.save(output/f"rgb_{i}.png")
 
+    palette = bytearray()
     with (output/"office.mesh").open("wb") as stream:
         stream.write(struct.pack("<8s5I", b"VIOMESH2", len(vertices)//20, len(triangles)//16,
                                  len(groups), len(doc["materials"]) + len(photo_materials),
@@ -149,7 +158,8 @@ def convert(source, output):
             pbr = material.get("pbrMetallicRoughness", {})
             rgb = pbr.get("baseColorFactor", (1, 1, 1))
             linear = sum(x*w for x,w in zip(rgb, (.213,.715,.072)))
-            gray = 255*(1.055*math.pow(linear, 1/2.4)-.055 if linear > .00313 else 12.92*linear)
+            gray = srgb(linear)
+            palette.extend(round(srgb(channel)) for channel in rgb[:3])
             texture = pbr.get("baseColorTexture")
             image = doc["textures"][texture["index"]]["source"] if texture else -1
             strength = material.get("extensions", {}).get("KHR_materials_emissive_strength", {}).get("emissiveStrength", 1)
@@ -157,7 +167,9 @@ def convert(source, output):
             stream.write(struct.pack("<iff", image, gray, emissive))
         for image in photo_materials:
             stream.write(struct.pack("<iff", image, 255., 0.))
+            palette.extend((255,255,255))
         stream.write(light_values)
+    (output/"materials.rgb").write_bytes(palette)
 
 
 if __name__ == "__main__":

@@ -40,7 +40,9 @@ GPU postprocessing uses two separable Gaussian passes with the same kernel and
 reflect-101 boundaries as the CPU. The second pass applies contrast, brightness,
 Gaussian read noise and rounding, and stores R8UI pixels. Readback therefore
 transfers one byte per pixel instead of four. Only image packaging remains on
-the CPU. The profile's GPU wait includes these extra passes.
+the CPU. With profiling enabled, the host waits explicitly for fisheye
+rendering, fisheye postprocessing and RGB/ToF rendering, so each stage's
+completion time is reported separately from readback.
 The image noise preserves the SplitMix64 stream and Box-Muller pairing of the
 CPU implementation, indexed by pixel for parallel execution. It remains
 deterministic for fixed seeds on the same GPU/driver. Float arithmetic can cause
@@ -275,8 +277,31 @@ renders four. `--threads` parallelizes camera groups. Existing nonempty output
 directories are refused and are never deleted by VioSim.
 
 `datta_office` uses photo-textured primitives. `datta_office_mesh` uses the full
-office mesh with baked lighting. Run `viosim generate --config examples/datta_office_loop_walk.yaml`
+office mesh with baked lighting. Run `viosim generate --config examples/xvisio-fr-loop-walk.yaml`
 for a 92-second stereo sequence with two round trips in each room.
+
+With the VioSim device enabled in Fast SLAM, run the same sequence through
+RGB-textured ToF reconstruction from the Fast SLAM root:
+
+```bash
+slam-gui --v2 --realtime 0 --display 0 --rgb --mesh-tof --binary \
+  --viosim third-party/viosim/examples/xvisio-fr-loop-walk.yaml --log output/xvisio-rgbd
+```
+
+RGB and ToF use the left camera's calibration and run at 15 Hz in this example.
+`rgb_time_offset_ms` and `tof_time_offset_ms` set their acquisition times relative
+to the corresponding fisheye capture. Positive values capture later and negative
+values capture earlier. Both default to zero. The example uses illustrative
+phases of +7 ms and +19 ms. Each exposure uses the trajectory pose at its own
+timestamp. Captures outside the configured duration are skipped.
+
+With the GPU mesh renderer, stereo, RGB and ToF reuse the calibrated rays and
+mesh acceleration structure. Coincident RGB and ToF captures also share one ray
+trace. At distinct acquisition times each stream has its own render job and
+deadline. CPU rendering is available with `renderer: cpu`. Use `--realtime 1`
+for paced live capture and `--realtime 0` to record every sample. Replay the
+recording with `--dataset output/xvisio-rgbd` in place of `--viosim ...` and
+choose a different log directory.
 
 `straight` travels forward by `size` metres during `period` seconds,
 after `warmup` seconds stationary and before at least `cooldown` seconds

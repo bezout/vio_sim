@@ -44,6 +44,7 @@ struct Config {
     double reported_focal_scale=1,reported_baseline_scale=1;
     double reported_u0_offset=0,reported_v0_offset=0; // pixels, all cameras
     double blackout_start=0,blackout_duration=0;
+    double rgb_time_offset_ms=0,tof_time_offset_ms=0; // acquisition phase relative to fisheyes
     double sensor_blur=.45;
     bool lab_reflections=true;
     double lab_vignette=.78;

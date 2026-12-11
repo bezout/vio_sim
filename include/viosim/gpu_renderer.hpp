@@ -20,6 +20,8 @@ public:
                              const std::vector<size_t>& cameras={}) const;
     const std::string& device_name() const;
     std::string profile() const;
+    void prepare_rgbd(const Camera&,size_t calibration_index,const Scene&,const std::filesystem::path& color_directory);
+    RgbdImage render_rgbd(const Pose&,bool rgb,bool depth) const;
 
 private:
     struct Impl;
