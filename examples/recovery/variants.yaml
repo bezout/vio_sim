@@ -1,0 +1,144 @@
+# Replay variants applied AFTER VioSim capture. This manifest is not a
+# --config argument. Source names resolve to <source>.yaml in this folder.
+# The 5 confirm-raw sources are inputs only. The other 63 YAML captures
+# and these 85 replay variants form the 148-case recovery suite.
+# Keep the original camera times, IMU calibration and ground truth.
+capture:
+  viosim_revision: 9a91b22fc30889e6385903ded89643e48800bb9b
+  slam_gui_args: [--display, 0, --v2, --motion-init, 10, --realtime, 0, --binary, 1, --binary-fsh, 1]
+  epoch_s: 100
+  imu_noise: default
+  truth_timestamp_ns: "timestamp_us * 1000"
+
+# Remove samples with start <= t < end in imus.bin and imus_ts.txt.
+# Compare the timestamp column of imus_ts.txt against epoch_s + offset.
+imu_gaps_s:
+  interruptions/both-brief: {"source": "sim/blackout-short", "intervals": [[8.04, 8.27]]}
+  interruptions/both-dynamic: {"source": "holdout/gap-dynamic", "intervals": [[9.115, 9.5]]}
+  interruptions/both-end: {"source": "sim/blackout-motion", "intervals": [[13.8, 14.24]]}
+  interruptions/both-gyro: {"source": "holdout/gap-gyro", "intervals": [[8.3, 9.31]]}
+  interruptions/both-independent: {"source": "holdout/gap-independent", "intervals": [[12.3, 12.61]]}
+  interruptions/both-loop: {"source": "blind/blind-loop", "intervals": [[14.41, 14.89]]}
+  interruptions/both-rate: {"source": "holdout/gap-rate", "intervals": [[9.3, 9.78]]}
+  interruptions/both-room: {"source": "blind/blind-room", "intervals": [[13.12, 13.502]]}
+  interruptions/both-static: {"source": "blind/blind-static", "intervals": [[6.31, 7.41]]}
+  interruptions/both-still: {"source": "holdout/gap-still", "intervals": [[3.7, 4.35]]}
+  interruptions/both-unseen: {"source": "holdout/gap-unseen", "intervals": [[12.1, 12.82]]}
+  interruptions/both-wall: {"source": "sim/blackout-known", "intervals": [[12.452, 13.665]]}
+  interruptions/imu-before: {"source": "sim/reference", "intervals": [[0.18, 0.54]]}
+  interruptions/imu-gyro: {"source": "sim/rotation", "intervals": [[8.42, 8.94]]}
+  interruptions/imu-init: {"source": "holdout/moving-independent", "intervals": [[0.82, 1.14]]}
+  interruptions/imu-low: {"source": "holdout/low-rate", "intervals": [[7.013, 7.236]]}
+  interruptions/imu-stop: {"source": "sim/rest-move-rest", "intervals": [[5.977, 6.601]]}
+  interruptions/imu-turn: {"source": "sim/fast", "intervals": [[6.323, 6.943]]}
+  interruptions/imu-two: {"source": "sim/bias-walk", "intervals": [[5.0, 5.46], [10.012, 10.81]]}
+  overrun/imu-four: {"source": "sim/reference", "intervals": [[5.588, 9.852]]}
+  overrun/imu-rapid: {"source": "holdout/hard-independent", "intervals": [[9.318, 11.882]]}
+  overrun/imu-rest-long: {"source": "holdout/stationary-noise", "intervals": [[4.102, 7.452]]}
+  overrun/imu-room: {"source": "holdout/lab", "intervals": [[8.18, 10.352]]}
+  sim/double-gap: {"source": "sim/blackout-motion", "intervals": [[12.6, 13.1]]}
+  sim/imu-gap: {"source": "sim/reference", "intervals": [[8, 8.3]]}
+  spins/spin-bias-walk: {"source": "sim/bias-walk", "intervals": [[10.6125, 11.2955]]}
+  spins/spin-blur: {"source": "holdout/blur", "intervals": [[11.9025, 13.1735]]}
+  spins/spin-contrast: {"source": "holdout/contrast", "intervals": [[12.4165, 13.0995]]}
+  spins/spin-fast: {"source": "sim/fast", "intervals": [[6.5185, 6.8015]]}
+  spins/spin-hard-independent: {"source": "holdout/hard-independent", "intervals": [[13.6695, 14.1625]]}
+  spins/spin-high-rate: {"source": "sim/high-rate", "intervals": [[13.1555, 13.8385]]}
+  spins/spin-lab: {"source": "holdout/lab", "intervals": [[16.2135, 16.7065]]}
+  spins/spin-long: {"source": "holdout/long", "intervals": [[57.8105, 58.0935]]}
+  spins/spin-loop: {"source": "sim/loop", "intervals": [[6.3365, 6.6195]]}
+  spins/spin-low-rate: {"source": "holdout/low-rate", "intervals": [[16.9565, 17.6395]]}
+  spins/spin-moving-hard: {"source": "sim/moving-hard", "intervals": [[4.3725, 5.6435]]}
+  spins/spin-moving-independent: {"source": "holdout/moving-independent", "intervals": [[18.6105, 19.8815]]}
+  spins/spin-reference: {"source": "sim/reference", "intervals": [[10.3185, 11.5895]]}
+  spins/spin-rest-move-rest: {"source": "sim/rest-move-rest", "intervals": [[4.2555, 4.7485]]}
+  spins/spin-rotation: {"source": "sim/rotation", "intervals": [[7.4255, 7.9185]]}
+  spins/spin-warehouse: {"source": "holdout/warehouse", "intervals": [[15.5805, 15.8635]]}
+
+# Gyroscope readings in rad/s, one row per sample. For each pair, start
+# the same NumPy default_rng(seed) and draw all N x 3 samples in row order.
+# dt is the median interval of the original binary IMU timestamps in seconds.
+# raw = gyro @ inv(M).T + normal(0, density / sqrt(dt), (N,3))
+# If limit_dps is set, clamp each raw component to +/- limit_dps * pi/180.
+# Replace gyro with raw @ M.T. Noise order in the replay calibration is
+# gyro density, accelerometer density, gyro walk, accelerometer walk.
+gyro_profiles:
+  stress:
+    M: [[1.014, 0.003, -0.002], [-0.002, 0.996, 0.003], [0.003, -0.001, 1.008]]
+    calibrated: [0.000282, 0.016, 0.0001, 0.001]
+  confirm:
+    M: [[0.991, -0.004, 0.012], [0.004, 1.021, -0.006], [-0.005, 0.007, 0.988]]
+    calibrated: [0.000193, 0.016, 0.0001, 0.001]
+gyro_variants:
+  confirm/check-blink-clip: {"source": "confirm-raw/check-blink", "profile": "confirm", "seed": 80405, "limit_dps": 510.0}
+  confirm/check-blink-high: {"source": "confirm-raw/check-blink", "profile": "confirm", "seed": 80405, "limit_dps": null}
+  confirm/check-head-clip: {"source": "confirm-raw/check-head", "profile": "confirm", "seed": 80407, "limit_dps": 300.0}
+  confirm/check-head-high: {"source": "confirm-raw/check-head", "profile": "confirm", "seed": 80407, "limit_dps": null}
+  confirm/check-pan-clip: {"source": "confirm-raw/check-pan", "profile": "confirm", "seed": 80403, "limit_dps": 420.0}
+  confirm/check-pan-high: {"source": "confirm-raw/check-pan", "profile": "confirm", "seed": 80403, "limit_dps": null}
+  confirm/check-pulse-clip: {"source": "confirm-raw/check-pulse", "profile": "confirm", "seed": 80404, "limit_dps": 560.0}
+  confirm/check-pulse-high: {"source": "confirm-raw/check-pulse", "profile": "confirm", "seed": 80404, "limit_dps": null}
+  confirm/check-swing-clip: {"source": "confirm-raw/check-swing", "profile": "confirm", "seed": 80406, "limit_dps": 450.0}
+  confirm/check-swing-high: {"source": "confirm-raw/check-swing", "profile": "confirm", "seed": 80406, "limit_dps": null}
+  stress/blind-controller-clip: {"source": "blind/blind-controller", "profile": "stress", "seed": 12803, "limit_dps": 500.0}
+  stress/blind-controller-high: {"source": "blind/blind-controller", "profile": "stress", "seed": 12803, "limit_dps": null}
+  stress/fast-clip: {"source": "sim/fast", "profile": "stress", "seed": 12801, "limit_dps": 500.0}
+  stress/fast-high: {"source": "sim/fast", "profile": "stress", "seed": 12801, "limit_dps": null}
+  stress/gap-dynamic-clip: {"source": "holdout/gap-dynamic", "profile": "stress", "seed": 12804, "limit_dps": 500.0}
+  stress/gap-dynamic-high: {"source": "holdout/gap-dynamic", "profile": "stress", "seed": 12804, "limit_dps": null}
+  stress/hard-independent-clip: {"source": "holdout/hard-independent", "profile": "stress", "seed": 12805, "limit_dps": 500.0}
+  stress/hard-independent-high: {"source": "holdout/hard-independent", "profile": "stress", "seed": 12805, "limit_dps": null}
+  stress/loop-high: {"source": "sim/loop", "profile": "stress", "seed": 12807, "limit_dps": null}
+  stress/moving-hard-clip: {"source": "sim/moving-hard", "profile": "stress", "seed": 12802, "limit_dps": 500.0}
+  stress/moving-hard-high: {"source": "sim/moving-hard", "profile": "stress", "seed": 12802, "limit_dps": null}
+  stress/rotation-high: {"source": "sim/rotation", "profile": "stress", "seed": 12806, "limit_dps": null}
+
+# A single moving plane in world space, sampled by both calibrated views.
+# p0 and R0 are the body position and rotation at mid_s from ground truth.
+# dt = t - mid_s, u = 2*dt/length_s. Draw only when abs(u) < 1.
+# Use the nearest 500 Hz ground-truth sample for each 50 Hz exposure.
+# Intersect normalized SEUCM rays with the plane, testing width and height
+# in panel coordinates. Sample at the texture center + (x,y)*pixels_per_m.
+panel_model:
+  center: "p0 + R0 @ [sign*(vx_mps*dt + (1.95-vx_mps*length_s/2)*u^3), 0.03*sin(2*dt), z_m+vz_mps*dt]"
+  rotation: "R0 @ ExpSO3([0.02*sin(2*dt), sign*0.15*sin(1.6*dt), 0.04*sin(dt)])"
+  minimum_ray_distance_m: 0.025
+  pixels_per_m: 1000
+  interpolation: bilinear
+  edge_mode: nearest
+  texture:
+    resolution: [2048, 1536]
+    seed: 12845
+    # NumPy default_rng. First draw 48 x 64 standard normal values, then
+    # repeat each into a 32 x 32 block to obtain code. x,y are pixel indices.
+    plaid: "144 + 18*cos(x*0.39) + 19*cos(y*0.45) + 9*cos(x*0.085+y*0.008) + 10*(code>0)"
+    print: "132 + 39*clip(code,-2,2) + 14*cos(x*0.095+y*0.009) + 23*cos(y*0.187+x*0.035)"
+    blank: 122
+    # Next draw independent Gaussian noise in row order, smooth the sum
+    # with scipy.ndimage.gaussian_filter, clip, then truncate to uint8.
+    noise_stddev: {blank: 2, plaid: 11, print: 11}
+    gaussian_sigma_px: 1
+    intensity_clip: [5, 245]
+panels:
+  occlusion/block-blank: {"source": "occlusion/walk-turn", "mid_s": 5.7, "length_s": 3.8, "z_m": 0.3, "width_m": 1.18, "height_m": 1.0, "vz_mps": 0.22, "vx_mps": 0.29, "sign": -1, "texture": "blank"}
+  occlusion/block-desk: {"source": "sim/static", "mid_s": 3.3, "length_s": 3.8, "z_m": 0.29, "width_m": 1.1, "height_m": 0.9, "vz_mps": 0.0, "vx_mps": 0.28, "sign": 1, "texture": "plaid"}
+  occlusion/block-fast: {"source": "occlusion/walk-clean", "mid_s": 6.0, "length_s": 1.4, "z_m": 0.32, "width_m": 1.28, "height_m": 1.04, "vz_mps": 0.29, "vx_mps": 0.9, "sign": -1, "texture": "print"}
+  occlusion/block-half: {"source": "occlusion/walk-clean", "mid_s": 6.0, "length_s": 3.6, "z_m": 0.42, "width_m": 0.8, "height_m": 0.75, "vz_mps": 0.29, "vx_mps": 0.26, "sign": 1, "texture": "print"}
+  occlusion/block-late: {"source": "occlusion/walk-turn", "mid_s": 10.7, "length_s": 3.8, "z_m": 0.29, "width_m": 1.04, "height_m": 1.0, "vz_mps": 0.0, "vx_mps": 0.22, "sign": 1, "texture": "plaid"}
+  occlusion/block-near: {"source": "occlusion/walk-clean", "mid_s": 6.0, "length_s": 3.0, "z_m": 0.27, "width_m": 1.44, "height_m": 0.95, "vz_mps": 0.3, "vx_mps": 0.34, "sign": -1, "texture": "print"}
+  occlusion/block-rotate: {"source": "sim/rotation", "mid_s": 5.0, "length_s": 3.6, "z_m": 0.33, "width_m": 1.28, "height_m": 1.04, "vz_mps": 0.0, "vx_mps": 0.33, "sign": -1, "texture": "print"}
+  occlusion/block-shirt: {"source": "occlusion/walk-clean", "mid_s": 6.0, "length_s": 3.6, "z_m": 0.32, "width_m": 1.28, "height_m": 1.04, "vz_mps": 0.29, "vx_mps": 0.26, "sign": 1, "texture": "plaid"}
+  occlusion/block-slow: {"source": "occlusion/walk-clean", "mid_s": 6.0, "length_s": 3.6, "z_m": 0.32, "width_m": 1.28, "height_m": 1.04, "vz_mps": 0.29, "vx_mps": 0.26, "sign": 1, "texture": "print"}
+  occlusion/block-turn: {"source": "occlusion/walk-turn", "mid_s": 5.7, "length_s": 3.8, "z_m": 0.3, "width_m": 1.18, "height_m": 1.0, "vz_mps": 0.22, "vx_mps": 0.29, "sign": -1, "texture": "print"}
+  startup/seed-ambient: {"source": "holdout/stationary-noise", "mid_s": 1.64, "length_s": 4.6, "z_m": 0.49, "width_m": 0.59, "height_m": 0.56, "vz_mps": 0.0, "vx_mps": 0.24, "sign": 1, "texture": "plaid"}
+  startup/seed-before: {"source": "sim/rest-move-rest", "mid_s": 0.94, "length_s": 3.5, "z_m": 0.51, "width_m": 0.85, "height_m": 0.66, "vz_mps": 0.0, "vx_mps": 0.32, "sign": 1, "texture": "print"}
+  startup/seed-clean: {"source": "sim/static", "mid_s": 1.3, "length_s": 4.4, "z_m": 0.48, "width_m": 0.86, "height_m": 0.61, "vz_mps": 0.0, "vx_mps": 0.22, "sign": -1, "texture": "plaid"}
+  startup/seed-crowd: {"source": "holdout/stationary-noise", "mid_s": 1.4, "length_s": 6.8, "z_m": 0.31, "width_m": 1.25, "height_m": 1.04, "vz_mps": 0.0, "vx_mps": 0.14, "sign": -1, "texture": "print"}
+  startup/seed-during: {"source": "occlusion/walk-clean", "mid_s": 1.8, "length_s": 5.6, "z_m": 0.35, "width_m": 0.76, "height_m": 0.63, "vz_mps": 0.1, "vx_mps": 0.18, "sign": 1, "texture": "print"}
+  startup/seed-exit: {"source": "occlusion/walk-clean", "mid_s": 0.82, "length_s": 3.4, "z_m": 0.34, "width_m": 0.86, "height_m": 0.72, "vz_mps": 0.24, "vx_mps": 0.14, "sign": -1, "texture": "plaid"}
+  startup/seed-moving: {"source": "holdout/moving-independent", "mid_s": 1.14, "length_s": 2.0, "z_m": 0.81, "width_m": 0.88, "height_m": 0.77, "vz_mps": 0.1, "vx_mps": 0.3, "sign": 1, "texture": "print"}
+  startup/seed-screen: {"source": "sim/static", "mid_s": 0.68, "length_s": 3.8, "z_m": 0.47, "width_m": 0.74, "height_m": 0.5, "vz_mps": 0.0, "vx_mps": 0.08, "sign": 1, "texture": "print"}
+  startup/seed-screen2: {"source": "holdout/stationary-noise", "mid_s": 1.18, "length_s": 4.8, "z_m": 0.53, "width_m": 0.9, "height_m": 0.7, "vz_mps": 0.0, "vx_mps": 0.1, "sign": -1, "texture": "print"}
+  startup/seed-toward: {"source": "occlusion/walk-clean", "mid_s": 0.8, "length_s": 5.4, "z_m": 0.42, "width_m": 0.87, "height_m": 0.8, "vz_mps": -0.08, "vx_mps": 0.23, "sign": -1, "texture": "print"}
+  startup/seed-track: {"source": "sim/reference", "mid_s": 1.68, "length_s": 4.4, "z_m": 0.52, "width_m": 1.05, "height_m": 0.84, "vz_mps": -0.06, "vx_mps": 0.1, "sign": -1, "texture": "print"}
+  startup/seed-truck: {"source": "sim/static", "mid_s": 0.88, "length_s": 5.6, "z_m": 0.37, "width_m": 1.1, "height_m": 0.75, "vz_mps": 0.0, "vx_mps": 0.11, "sign": 1, "texture": "print"}
