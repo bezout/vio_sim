@@ -12,15 +12,16 @@ class TriangleMesh {
 public:
     struct Colors {
         std::vector<RgbImage> textures;
+        std::vector<std::vector<RgbImage>> mipmaps;
         std::vector<std::array<uint8_t,3>> materials;
     };
     explicit TriangleMesh(const std::filesystem::path& file);
-    Colors load_colors(const std::filesystem::path& directory) const;
+    Colors load_colors(const std::filesystem::path& directory,bool mipmaps=true) const;
     GpuMeshData gpu_data() const;
     Hit trace(Vec3 origin,Vec3 direction) const;
     bool clear(Vec3 point,double margin) const;
-    double intensity(const Hit&,const TextureBank&,int filter) const;
-    std::array<uint8_t,3> color(const Hit&,const Colors&,int filter,bool distance_shading) const;
+    double intensity(const Hit&,const TextureBank&,int filter,Vec3 ray={},Vec3 dx={},Vec3 dy={}) const;
+    std::array<uint8_t,3> color(const Hit&,const Colors&,int filter,bool distance_shading,Vec3 ray={},Vec3 dx={},Vec3 dy={}) const;
     int texture_count() const { return texture_count_; }
     size_t surface_count() const { return groups_.size(); }
 
@@ -39,6 +40,7 @@ private:
     uint32_t build(uint32_t begin,uint32_t end,int depth);
     Vec3 point(uint32_t i) const;
     std::array<double,2> uv(const Triangle&,const Hit&) const;
+    double texture_lod(const Hit&,int width,int height,Vec3 ray,Vec3 dx,Vec3 dy) const;
     double light_gain(const Triangle&,const Hit&) const;
 };
 

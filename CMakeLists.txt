@@ -16,7 +16,9 @@ set(VIOSIM_CORE_SOURCES
   src/config.cpp
   src/dataset.cpp
   src/xvisio_office.cpp
-  src/gpu_renderer.cpp
+  src/gpu/context.cpp
+  src/gpu/resources.cpp
+  src/gpu/renderer.cpp
   src/image.cpp
   src/lab_room.cpp
   src/mesh_scene.cpp

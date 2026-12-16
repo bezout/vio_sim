@@ -26,14 +26,15 @@ void gaussian_blur(std::vector<float>& pixels,int width,int height,double sigma)
 struct TextureLevel { int width=0,height=0; std::vector<float> data; };
 struct Texture {
     std::vector<TextureLevel> levels;
-    explicit Texture(const Image8&);
+    explicit Texture(const Image8&,bool mipmaps=true);
+    void build_mipmaps();
     double sample(double u,double v,double lod,int filter,bool repeat) const;
 };
 struct Scene;
 struct TextureBank {
     std::vector<Texture> textures;
     explicit TextureBank(const std::filesystem::path&,bool with_lab_room=false);
-    static TextureBank for_scene(const std::filesystem::path&,const Scene& scene);
+    static TextureBank for_scene(const std::filesystem::path&,const Scene& scene,bool mesh_mipmaps=true);
 
 private:
     TextureBank()=default;

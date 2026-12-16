@@ -1,3 +1,4 @@
+#include "mipmaps.hpp"
 #include "viosim/image.hpp"
 #include "viosim/mesh_scene.hpp"
 #include "viosim/xvisio_office.hpp"
@@ -90,10 +91,10 @@ void write_png(const std::filesystem::path& file,const SurfaceIdImage& image,int
         }
     } else if(image.png_bit_depth==16) {
         // PNG stores integer samples in network byte order.
-        pixels.reserve(2*image.data.size());
-        for(uint16_t id:image.data) {
-            pixels.push_back(static_cast<uint8_t>(id>>8));
-            pixels.push_back(static_cast<uint8_t>(id));
+        pixels.resize(2*image.data.size());
+        for(size_t i=0;i<image.data.size();++i) {
+            pixels[2*i]=uint8_t(image.data[i]>>8);
+            pixels[2*i+1]=uint8_t(image.data[i]);
         }
     } else throw std::invalid_argument("Surface IDs require an 8- or 16-bit PNG");
     write_gray_png(file,image.width,image.height,image.png_bit_depth,pixels.data(),compression);
@@ -102,16 +103,24 @@ void write_pgm(const std::filesystem::path& file,const Image8& image) {
     std::ofstream f(file,std::ios::binary); f.exceptions(std::ios::badbit|std::ios::failbit);
     f<<"P5\n"<<image.width<<' '<<image.height<<"\n255\n";
     f.write(reinterpret_cast<const char*>(image.data.data()),std::streamsize(image.data.size()));
+    f.close();
 }
 void write_pfm(const std::filesystem::path& file,int width,int height,const std::vector<float>& data) {
     std::ofstream f(file,std::ios::binary); f.exceptions(std::ios::badbit|std::ios::failbit);
+    if(width<=0 || height<=0 || data.size()!=size_t(width)*height) throw std::invalid_argument("Invalid PFM dimensions");
     f<<"Pf\n"<<width<<' '<<height<<"\n-1.0\n";
     // PFM is bottom-to-top. Negative scale specifies little-endian 32-bit floats.
-    for(int y=height-1;y>=0;--y) for(int x=0;x<width;++x) {
-        uint32_t bits=0; const float value=data[size_t(y)*width+x]; std::memcpy(&bits,&value,4);
-        const char bytes[]={char(bits&255),char((bits>>8)&255),char((bits>>16)&255),char((bits>>24)&255)};
-        f.write(bytes,4);
+    static_assert(sizeof(float)==4,"PFM requires float32");
+    const uint16_t one=1;
+    const bool little=*reinterpret_cast<const unsigned char*>(&one)==1;
+    std::vector<char> swapped(little?0:4*size_t(width));
+    for(int y=height-1;y>=0;--y) {
+        const auto row=reinterpret_cast<const char*>(data.data()+size_t(y)*width);
+        if(!little) for(int x=0;x<width;++x)
+            std::reverse_copy(row+4*x,row+4*x+4,swapped.data()+4*x);
+        f.write(little?row:swapped.data(),std::streamsize(width)*4);
     }
+    f.close();
 }
 static int reflect101(int x,int n) {
     if(n<=1) return 0;
@@ -134,17 +143,12 @@ void gaussian_blur(std::vector<float>& a,int w,int h,double sigma) {
         a[size_t(y)*w+x]=float(s);
     }
 }
-Texture::Texture(const Image8& image) {
+Texture::Texture(const Image8& image,bool mipmaps) {
     TextureLevel first{image.width,image.height,{}}; first.data.assign(image.data.begin(),image.data.end()); levels.push_back(std::move(first));
-    while(levels.back().width>1 || levels.back().height>1) {
-        const auto& src=levels.back(); TextureLevel dst{std::max(1,src.width/2),std::max(1,src.height/2),{}};
-        dst.data.resize(size_t(dst.width)*dst.height);
-        for(int y=0;y<dst.height;++y) for(int x=0;x<dst.width;++x) {
-            double s=0; for(int j=0;j<2;++j) for(int i=0;i<2;++i) s+=src.data[size_t(std::min(2*y+j,src.height-1))*src.width+std::min(2*x+i,src.width-1)];
-            dst.data[size_t(y)*dst.width+x]=float(.25*s);
-        }
-        levels.push_back(std::move(dst));
-    }
+    if(mipmaps) build_mipmaps();
+}
+void Texture::build_mipmaps() {
+    detail::append_mipmaps(levels.back(),levels);
 }
 static double bilinear(const TextureLevel& t,double u,double v,bool repeat) {
     if(repeat) { u-=std::floor(u); v-=std::floor(v); }
@@ -201,12 +205,12 @@ TextureBank::TextureBank(const std::filesystem::path& root,bool with_lab_room) {
         for(const auto& name:lab_names) textures.emplace_back(read_png(root/(name+".png")));
     }
 }
-TextureBank TextureBank::for_scene(const std::filesystem::path& root,const Scene& scene) {
+TextureBank TextureBank::for_scene(const std::filesystem::path& root,const Scene& scene,bool mesh_mipmaps) {
     if(scene.mesh) {
         TextureBank bank;
         bank.textures.reserve(size_t(scene.mesh->texture_count()));
         for(int i=0;i<scene.mesh->texture_count();++i)
-            bank.textures.emplace_back(read_png(root/"xvisio_office_mesh"/("image_"+std::to_string(i)+".png")));
+            bank.textures.emplace_back(read_png(root/"xvisio_office_mesh"/("image_"+std::to_string(i)+".png")),mesh_mipmaps);
         return bank;
     }
     TextureBank bank(root,scene.name=="lab_room");

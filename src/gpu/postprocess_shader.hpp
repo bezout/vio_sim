@@ -10,7 +10,7 @@ layout(r32f,binding=1) uniform writeonly image2DArray blurred_image;
 layout(r8ui,binding=2) uniform writeonly uimage2DArray final_image;
 layout(std430,binding=0) readonly buffer Kernel { float weights[]; };
 uniform int width,height,radius,pass;
-uniform float contrast,brightness,noise_sigma;
+uniform float contrast,brightness,noise_sigma,shot_noise,vignette,response_gamma,gain[6];
 uniform uvec2 seeds[6];
 uvec2 add64(uvec2 a,uvec2 b) { uint lo=a.x+b.x;return uvec2(lo,a.y+b.y+uint(lo<a.x)); }
 uvec2 mul64(uvec2 a,uvec2 b) {
@@ -50,7 +50,11 @@ void main() {
     }
     if(pass==0) { imageStore(blurred_image,p,vec4(value));return; }
     value=clamp((value-127.5)*contrast+127.5,0.0,255.0)*brightness;
-    if(noise_sigma>0) value+=noise_sigma*gaussian(uint(p.y*width+p.x),uint(p.z));
+    vec2 xy=2.0*(vec2(p.xy)+.5)/vec2(width,height)-1.0;
+    value*=gain[p.z]*(1.0-.5*vignette*dot(xy,xy));
+    if(noise_sigma>0 || shot_noise>0)
+        value+=sqrt(noise_sigma*noise_sigma+shot_noise*shot_noise*value)*gaussian(uint(p.y*width+p.x),uint(p.z));
+    if(response_gamma!=1.0) value=255.0*pow(max(value,0.0)/255.0,1.0/response_gamma);
     imageStore(final_image,p,uvec4(uint(clamp(floor(value+0.5),0.0,255.0))));
 }
 )GLSL";

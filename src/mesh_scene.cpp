@@ -1,3 +1,4 @@
+#include "mipmaps.hpp"
 #include "viosim/mesh_scene.hpp"
 
 #include <fstream>
@@ -189,7 +190,7 @@ uint32_t TriangleMesh::build(uint32_t begin,uint32_t end,int depth) {
 GpuMeshData TriangleMesh::gpu_data() const {
     GpuMeshData data;
     data.nodes.reserve(2*nodes_.size());
-    data.geometry.reserve(vertices_.size()+(vertices_.size()+1)/2+triangles_.size()+materials_.size());
+    data.geometry.reserve(vertices_.size()+(vertices_.size()+1)/2+triangles_.size()+groups_.size());
     for(const auto& node:nodes_) {
         const auto& b=node.bounds;
         // Internal nodes store the split axis and a negated right-child index.
@@ -217,10 +218,13 @@ GpuMeshData TriangleMesh::gpu_data() const {
     data.triangle_offset=int(data.geometry.size());
     for(const auto& t:triangles_)
         data.geometry.push_back({float(vertex_indices[t.vertex[0]]),float(vertex_indices[t.vertex[1]]),
-                                 float(vertex_indices[t.vertex[2]]),float(groups_[t.group])});
+                                 float(vertex_indices[t.vertex[2]]),float(t.group)});
     data.material_offset=int(data.geometry.size());
-    for(const auto& m:materials_)
-        data.geometry.push_back({float(m.texture),m.gray,m.emissive,0});
+    // Resolve each surface to an appearance once. Keep its palette index for RGB.
+    for(const auto index:groups_) {
+        const auto& m=materials_[index];
+        data.geometry.push_back({float(m.texture),m.gray,m.emissive,float(index)});
+    }
     data.uv_offset=int(data.geometry.size());
     for(size_t i=0;i<vertex_order.size();i+=2) {
         const auto& a=vertices_[vertex_order[i]].uv;
@@ -291,7 +295,7 @@ bool TriangleMesh::clear(Vec3 point_,double margin) const {
     return true;
 }
 
-TriangleMesh::Colors TriangleMesh::load_colors(const std::filesystem::path& directory) const {
+TriangleMesh::Colors TriangleMesh::load_colors(const std::filesystem::path& directory,bool mipmaps) const {
     const auto palette=directory/"materials.rgb";
     std::ifstream input(palette,std::ios::binary);
     Colors colors;
@@ -301,6 +305,8 @@ TriangleMesh::Colors TriangleMesh::load_colors(const std::filesystem::path& dire
         throw std::runtime_error("Missing or invalid VioSim RGB materials: "+palette.string());
     for(int i=0;i<texture_count_;++i)
         colors.textures.push_back(read_rgb_png(directory/("rgb_"+std::to_string(i)+".png")));
+    if(mipmaps) for(const auto& image:colors.textures)
+        detail::append_mipmaps(image,colors.mipmaps.emplace_back());
     return colors;
 }
 
@@ -322,26 +328,56 @@ double TriangleMesh::light_gain(const Triangle& t,const Hit& hit) const {
     return a+hit.u*(vertex_light_[t.vertex[1]]-a)+hit.v*(vertex_light_[t.vertex[2]]-a);
 }
 
-double TriangleMesh::intensity(const Hit& hit,const TextureBank& bank,int filter) const {
+double TriangleMesh::texture_lod(const Hit& hit,int width,int height,Vec3 ray,Vec3 dx,Vec3 dy) const {
+    const auto& t=triangles_[size_t(hit.triangle)];
+    const Vec3 a=point(t.vertex[0]),b=point(t.vertex[1])-a,c=point(t.vertex[2])-a;
+    const auto gu=cross(c,ray),gv=cross(ray,b);
+    const auto footprint=[&](Vec3 delta) {
+        const double du=dot(gu,delta),dv=dot(gv,delta);
+        const auto gradient=[&](int axis) {
+            const double s=vertices_[t.vertex[0]].uv[axis];
+            return (vertices_[t.vertex[1]].uv[axis]-s)*du+(vertices_[t.vertex[2]].uv[axis]-s)*dv;
+        };
+        return std::hypot(gradient(0)*width,gradient(1)*height);
+    };
+    const double det=std::abs(dot(b,gu));
+    return det>0?std::log2(std::max(1.,std::max(footprint(dx),footprint(dy))*hit.distance/det)):0;
+}
+
+double TriangleMesh::intensity(const Hit& hit,const TextureBank& bank,int filter,Vec3 ray,Vec3 dx,Vec3 dy) const {
     const auto& t=triangles_[size_t(hit.triangle)];
     const auto& material=materials_[groups_[t.group]];
     if(material.emissive>0.75) return 250;
     double gray=material.gray;
     if(material.texture>=0) {
         const auto [u,v]=uv(t,hit);
-        gray*=bank.textures[size_t(material.texture)].sample(u,v,0,filter,false)/255;
+        const auto& texture=bank.textures[size_t(material.texture)];
+        const auto& base=texture.levels.front();
+        const double lod=filter==2?texture_lod(hit,base.width,base.height,ray,dx,dy):0;
+        gray*=texture.sample(u,v,lod,filter,false)/255;
     }
     return gray*light_gain(t,hit)+std::min(70.,70.*material.emissive);
 }
 
-std::array<uint8_t,3> TriangleMesh::color(const Hit& hit,const Colors& colors,int filter,bool distance_shading) const {
+std::array<uint8_t,3> TriangleMesh::color(const Hit& hit,const Colors& colors,int filter,bool distance_shading,Vec3 ray,Vec3 dx,Vec3 dy) const {
     const auto& t=triangles_[size_t(hit.triangle)];
     const auto index=groups_[t.group];
     const auto& material=materials_[index];
     std::array<double,3> texture{255.,255.,255.};
     if(material.texture>=0) {
         const auto [u,v]=uv(t,hit);
-        texture=colors.textures[size_t(material.texture)].sample(u,v,filter);
+        const size_t layer=size_t(material.texture);
+        const auto& base=colors.textures[layer];
+        if(filter==2 && !colors.mipmaps.empty()) {
+            const auto& levels=colors.mipmaps[layer];
+            const double lod=std::min(double(levels.size()),texture_lod(hit,base.width,base.height,ray,dx,dy));
+            const size_t i=size_t(lod);
+            texture=(i?levels[i-1]:base).sample(u,v,1);
+            if(lod>i) {
+                const auto next=levels[i].sample(u,v,1);
+                for(int c=0;c<3;++c) texture[c]+=(lod-i)*(next[c]-texture[c]);
+            }
+        } else texture=base.sample(u,v,filter);
     }
     const double gain=light_gain(t,hit);
     const double emission=std::min(70.,70.*material.emissive);

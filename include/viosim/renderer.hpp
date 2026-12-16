@@ -4,8 +4,16 @@
 namespace vio {
 struct RgbdImage { RgbImage rgb; std::vector<float> depth; };
 struct GeometryImage { std::vector<float> range; SurfaceIdImage surface_id; };
+int surface_id_png_depth(size_t objects);
 int surface_id_png_depth(const Scene&);
-Image8 render(const Camera&,const Scene&,const TextureBank&,const Pose&,const Config&,uint64_t seed);
+struct CameraMotion {
+    Vec3 velocity,omega; // world-frame camera center velocity and angular velocity
+    Pose at(const Pose& center,double dt) const {
+        return {center.p+velocity*dt,exp_so3(omega*dt)*center.R};
+    }
+};
+Image8 finish_image(std::vector<float> values,const Config&,uint64_t seed,size_t camera);
+Image8 render(const Camera&,const Scene&,const TextureBank&,const Pose&,const Config&,uint64_t seed,size_t camera=0,CameraMotion motion={});
 
 class GeometryRenderer {
 public:

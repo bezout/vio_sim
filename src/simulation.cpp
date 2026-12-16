@@ -69,7 +69,7 @@ TrajectoryStats preflight(const Config& config,const Scene& scene,const Rig& rig
 Simulation::Simulation(Config config,const std::filesystem::path& executable)
     : config_(prepare(std::move(config),executable)),
       scene_(make_scene(config_.scene,config_.assets)),rig_(config_),cameras_(make_cameras(config_,config_.renderer=="cpu")),
-      textures_(TextureBank::for_scene(config_.assets,scene_)),
+      textures_(TextureBank::for_scene(config_.assets,scene_,config_.renderer=="cpu" && config_.uses_mipmaps())),
       imu_trajectory_(std::make_unique<TrajectoryCursor>(config_,scene_,rig_)),
       camera_trajectory_(std::make_unique<TrajectoryCursor>(config_,scene_,rig_)),
       gyro_noise_(mix_seed(config_.seed^0x696d75677972ULL)),
@@ -79,14 +79,16 @@ Simulation::Simulation(Config config,const std::filesystem::path& executable)
     stats_=preflight(config_,scene_,rig_);
     if(config_.renderer!="cpu") {
         try {
-            if(config_.camera_model=="kbcm") throw std::runtime_error("KBCM rendering requires the CPU renderer");
             gpu_renderer_=std::make_shared<GpuRenderer>(cameras_,scene_,textures_,config_);
             renderer_backend_="gpu";
+            if(scene_.mesh) textures_.textures.clear();
             renderer_note_=gpu_renderer_->device_name();
         } catch(const std::exception& error) {
             if(config_.renderer=="gpu") throw;
             renderer_note_=error.what();
-            cameras_=make_cameras(config_,true);
+            for(auto& camera:cameras_) camera.prepare_rays();
+            if(scene_.mesh && config_.uses_mipmaps())
+                for(auto& texture:textures_.textures) texture.build_mipmaps();
         }
     }
     const bool ideal_imu=config_.gyro_noise_density==0 && config_.accel_noise_density==0 &&
@@ -144,15 +146,39 @@ CameraGroup Simulation::prepare_camera_group(int64_t index,const std::vector<siz
     for(size_t camera:cameras) {
         if(camera>=rig_.size()) throw std::out_of_range("Camera index is outside the VioSim rig");
         group.poses.push_back(rig_.camera_pose(body.p,body.R,camera));
+        if(config_.moving_shutter()) {
+            const Vec3 velocity=body.v+body.R*cross(body.omega,rig_.BC[camera].p);
+            group.motion.push_back({velocity,body.R*body.omega});
+        }
         group.image_seeds.push_back(mix_seed(config_.seed^mix_seed(uint64_t(index)+0x4652414d45ULL)^mix_seed(uint64_t(camera)+0x43414d455241ULL)));
     }
     return group;
 }
 
-CameraGroup Simulation::render_camera_group(CameraGroup group) const {
+const GeometryRenderer& Simulation::geometry_renderer(size_t index) const {
+    const auto& model=camera(index);
+    auto& entry=geometry_cache_.at(cameras_.size()==1?0:index);
+    std::call_once(entry.once,[&] { entry.renderer=std::make_unique<GeometryRenderer>(model); });
+    return *entry.renderer;
+}
+
+CameraGroup Simulation::render_camera_group(CameraGroup group,bool geometry) const {
     const double seconds=double(group.timestamp_ns-config_.start_ns)*1e-9;
-    if(config_.blackout_duration>0 && seconds>=config_.blackout_start &&
-       seconds<config_.blackout_start+config_.blackout_duration) {
+    const bool blackout=config_.blackout_duration>0 && seconds>=config_.blackout_start &&
+       seconds<config_.blackout_start+config_.blackout_duration;
+    group.images.clear();
+    group.geometry.clear();
+    const bool fused=geometry && gpu_geometry();
+    if(geometry && !fused) {
+        group.geometry.reserve(group.poses.size());
+        for(size_t i=0;i<group.poses.size();++i) {
+            const size_t k=group.camera_indices.empty()?i:group.camera_indices.at(i);
+            group.geometry.push_back(geometry_renderer(k).render_geometry(scene_,group.poses[i]));
+        }
+    }
+    if(fused || (gpu_renderer_ && !blackout))
+        group.images=gpu_renderer_->render(group.poses,group.image_seeds,group.camera_indices,fused?&group.geometry:nullptr,group.motion);
+    if(blackout) {
         group.images.resize(group.poses.size());
         for(auto& image:group.images) {
             image.width=config_.width; image.height=config_.height;
@@ -160,14 +186,13 @@ CameraGroup Simulation::render_camera_group(CameraGroup group) const {
         }
         return group;
     }
-    if(gpu_renderer_) {
-        group.images=gpu_renderer_->render(group.poses,group.image_seeds,group.camera_indices);
-        return group;
-    }
+    if(gpu_renderer_) return group;
     group.images.reserve(group.poses.size());
-    for(size_t camera=0;camera<group.poses.size();++camera)
-        group.images.push_back(render(this->camera(group.camera_indices.empty()?camera:group.camera_indices[camera]),
-                                      scene_,textures_,group.poses[camera],config_,group.image_seeds[camera]));
+    for(size_t i=0;i<group.poses.size();++i) {
+        const size_t k=group.camera_indices.empty()?i:group.camera_indices[i];
+        group.images.push_back(render(camera(k),scene_,textures_,group.poses[i],config_,group.image_seeds[i],
+                                      k,group.motion.empty()?CameraMotion{}:group.motion.at(i)));
+    }
     return group;
 }
 
