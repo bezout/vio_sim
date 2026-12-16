@@ -12,11 +12,18 @@ endif()
 add_executable(viosim_lab_preview "${viosim_app_source_dir}/lab_preview.cpp")
 target_link_libraries(viosim_lab_preview PRIVATE viosim_core)
 
-# Keep the executable self-contained when it is run from the build tree.
-add_custom_command(TARGET viosim POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${viosim_app_source_dir}/../assets
-    $<TARGET_FILE_DIR:viosim>/assets)
+# Track asset-only edits even when no C++ source needs rebuilding.
+set(asset_root "${viosim_app_source_dir}/../assets")
+file(GLOB_RECURSE assets CONFIGURE_DEPENDS RELATIVE "${asset_root}" "${asset_root}/*")
+foreach(asset IN LISTS assets)
+  configure_file("${asset_root}/${asset}" "${CMAKE_CURRENT_BINARY_DIR}/assets/${asset}" COPYONLY)
+endforeach()
+if(CMAKE_CONFIGURATION_TYPES OR CMAKE_RUNTIME_OUTPUT_DIRECTORY)
+  list(TRANSFORM assets PREPEND "${asset_root}/")
+  set_property(TARGET viosim APPEND PROPERTY LINK_DEPENDS "${assets}")
+  add_custom_command(TARGET viosim POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${asset_root}" "$<TARGET_FILE_DIR:viosim>/assets")
+endif()
 
 install(TARGETS viosim RUNTIME DESTINATION bin)
 install(TARGETS viosim_lab_preview RUNTIME DESTINATION bin)

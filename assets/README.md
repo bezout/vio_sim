@@ -47,13 +47,23 @@ original photo colors, `tools/office_exterior_rgb.jpg`, and the Blender
 material colors for untextured surfaces:
 
 ```bash
-python3 tools/convert_office_glb.py /path/to/bureau_complet.glb assets/textures/xvisio_office_mesh
+python3 tools/convert_office_glb.py /path/to/bureau_complet.glb original_export
+# Follow the furnishing and lighting steps in ../README.md to produce the final assets.
 ```
 
 The default renderer uses OpenGL compute when available and falls back to CPU
 rendering. Both paths trace the same triangle hierarchy and use opaque
 surfaces and a simple lighting model. The optional range and surface ID exports
-use CPU geometry rays. The scene uses the source model’s estimated dimensions.
+share mesh intersections on the GPU. The CPU implementation is the reference
+when hardware rendering is unavailable. The 3000 × 1616 parquet layer uses
+the original photo strips. The AprilGrid pose and measured dimensions are in
+`xvisio_office_mesh/aprilgrid.yaml`. The scene uses the source model’s estimated dimensions.
 
 `examples/xvisio-fr-loop-walk.yaml` runs the 92-second loop-closure route,
 with two round trips in each room and a return to the initial desk.
+
+Run `python3 tools/office_textures.py --check` from the VioSim root to verify
+the nine grayscale layers and the AprilGrid texture. Omit `--check` to rebuild
+them. The monochrome courtyard uses `tools/office_exterior.jpg`. All other
+grayscale layers are derived from RGB. The board uses the family and first
+ID in `aprilgrid.yaml` to select the lossless module map exported by libn.

@@ -121,10 +121,10 @@ class OfficePhotos:
         photo = shade(receiver.apply(photo), light).point(lambda p: p*255/220)
         atlas.paste(photo,(x,y))
 
-    def parquet(self, mode):
+    def parquet(self, mode, scale=1):
         rng = Random(31)
         source = self.photo("floor", mode).rotate(90)
-        floor = Image.new(mode, (1500,808), 104 if mode=="L" else (129,104,82))
+        floor = Image.new(mode, (1500*scale,808*scale), 104 if mode=="L" else (129,104,82))
         for x0,x1,y0,y1 in sorted(self.planks):
             left,right = round(y0/13.4*1500), round(y1/13.4*1500)
             top,bottom = round((x0+3.6)/7.2*808), round((x1+3.6)/7.2*808)
@@ -136,8 +136,8 @@ class OfficePhotos:
             sx,sy = rng.randrange(source.width-w+1), rng.randrange(source.height-h+1)
             strip = source.crop((sx,sy,sx+w,sy+h))
             tone = rng.uniform(.92,1.08)
-            floor.paste(strip.resize((right-left,bottom-top),Image.Resampling.LANCZOS)
-                        .point(lambda p: p*tone), (left,top))
+            floor.paste(strip.resize((scale*(right-left),scale*(bottom-top)),Image.Resampling.LANCZOS)
+                        .point(lambda p: p*tone), (scale*left,scale*top))
         return floor
 
     def finish(self, mode):

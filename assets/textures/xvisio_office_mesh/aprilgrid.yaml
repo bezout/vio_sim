@@ -1,0 +1,10 @@
+# Physical axes and TL origin in world coordinates, metres.
+family: "tagStandard41h12"
+rows: 7
+cols: 10
+first_id: 2045
+tag_size_m: 0.06
+gap_m: 0.06
+origin: [-3.52, 2.86, 1.64]
+right: [0, 1, 0]
+down: [0, 0, -1]
