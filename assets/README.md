@@ -20,7 +20,7 @@ They are loaded only when `lab_room` is selected. The supplied PNG bytes should
 be retained for reproducible renders because regeneration can depend on the
 NumPy and Pillow versions used by the authoring script.
 
-The `datta_office/` textures come from 16 photographs of the two adjoining
+The `xvisio_office/` textures come from 16 photographs of the two adjoining
 office spaces taken on 10 December 2026. Rectified photographs supply the
 windows, storage rack, workbench, mountain print, calibration board and furniture
 faces. The floor repeats a patch of the actual wood laminate, with the grain
@@ -29,8 +29,8 @@ textures combine photographed equipment with clean patches of the desk surfaces.
 Hidden regions and small accessories were simplified. The PNGs contain the
 appearance needed by the simulator and can be used without the original JPEGs.
 
-The `datta_office_mesh/` scene combines the geometry of the full Blender export
-`bureau_complet.glb` with the rectified photographs from `datta_office/`.
+The `xvisio_office_mesh/` scene combines the geometry of the full Blender export
+`bureau_complet.glb` with the rectified photographs from `xvisio_office/`.
 The converter maps the whiteboard, displays, ceiling tiles and workbench.
 Each staggered floor plank samples a different strip of the parquet photograph.
 Shelf labels are mapped to the fronts of boxes and tubs. Diffuse lighting from
@@ -47,7 +47,7 @@ original photo colors, `tools/office_exterior_rgb.jpg`, and the Blender
 material colors for untextured surfaces:
 
 ```bash
-python3 tools/convert_office_glb.py /path/to/bureau_complet.glb assets/textures/datta_office_mesh
+python3 tools/convert_office_glb.py /path/to/bureau_complet.glb assets/textures/xvisio_office_mesh
 ```
 
 The default renderer uses OpenGL compute when available and falls back to CPU

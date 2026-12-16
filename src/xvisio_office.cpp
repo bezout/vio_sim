@@ -1,4 +1,4 @@
-#include "viosim/datta_office.hpp"
+#include "viosim/xvisio_office.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -168,9 +168,9 @@ void carton(Scene& scene,Vec3 lo,Vec3 hi,int front) {
 }
 } // namespace
 
-Scene make_datta_office() {
+Scene make_xvisio_office() {
     Scene scene;
-    scene.name="datta_office";
+    scene.name="xvisio_office";
     scene.upright_box_photos=true;
     scene.room={{-width/2,0,0},{width/2,length,height}};
     scene.anchor={-.10,4.35,1.52};
@@ -356,7 +356,7 @@ double panel_light(Vec3 p,int face,const std::vector<Decal>& lights,double ceili
 }
 } // namespace
 
-Image8 datta_office_room_light(const Scene& scene) {
+Image8 xvisio_office_room_light(const Scene& scene) {
     Image8 map{2*tile_width,3*tile_height,std::vector<uint8_t>(6*tile_width*tile_height)};
     const Vec3 lo=scene.room.lo,hi=scene.room.hi;
     for(int face=0;face<6;++face) {
@@ -381,7 +381,7 @@ Image8 datta_office_room_light(const Scene& scene) {
     return map;
 }
 
-double datta_office_radiance(const Scene& scene,const TextureBank& bank,const Hit& hit,
+double xvisio_office_radiance(const Scene& scene,const TextureBank& bank,const Hit& hit,
                              const Material& material,double albedo) {
     const Vec3 p=hit.point,lo=scene.room.lo,hi=scene.room.hi;
     if(hit.object==0) {

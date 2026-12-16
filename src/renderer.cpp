@@ -1,10 +1,10 @@
 #include "viosim/renderer.hpp"
 #include "viosim/lab_room.hpp"
-#include "viosim/datta_office.hpp"
+#include "viosim/xvisio_office.hpp"
 namespace vio {
 Image8 render(const Camera& cam,const Scene& scene,const TextureBank& bank,const Pose& pose,const Config& cfg,uint64_t seed) {
     const int w=cam.width,h=cam.height,ss=cam.samples,sw=w*ss;
-    const bool office=scene.name=="datta_office";
+    const bool office=scene.name=="xvisio_office";
     const bool lab=scene.name=="lab_room";
     const int filter=cfg.texture_filter=="nearest"?0:(cfg.texture_filter=="bilinear"?1:2);
     std::vector<float> values(size_t(w)*h);
@@ -42,7 +42,7 @@ Image8 render(const Camera& cam,const Scene& scene,const TextureBank& bank,const
                 }
                 intensity=texture.sample(u,v,lod,filter,m.repeat);
             }
-            if(office) intensity=datta_office_radiance(scene,bank,hit,m,intensity);
+            if(office) intensity=xvisio_office_radiance(scene,bank,hit,m,intensity);
             if(lab) intensity=lab_room_radiance(hit,pose.p,intensity,cfg.lab_reflections);
             if(cfg.distance_shading) intensity*=std::clamp(1-.02*hit.distance,.75,1.0);
             sum+=intensity;

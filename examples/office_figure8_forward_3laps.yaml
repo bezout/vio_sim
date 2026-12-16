@@ -18,7 +18,7 @@ imu_hz: 500
 width: 640
 height: 400
 # Camera-to-IMU extrinsics copied from:
-# /media/datta/T7/datasets/v5/maps1/calib_fisheyes.txt
+# datasets/v5/maps1/calib_fisheyes.txt
 # Optical axes are near IMU +Z; camera up is near IMU -Y.
 camera_count: 2
 motion_reference_camera: 0

@@ -67,7 +67,7 @@ def convert(source, output):
                                if node.get("name", "").startswith("PLAFOND_LED")])
     vertices, triangles, light_values = bytearray(), bytearray(), bytearray()
     groups = []
-    photos = OfficePhotos(Path(__file__).resolve().parents[1] / "assets/textures/datta_office",
+    photos = OfficePhotos(Path(__file__).resolve().parents[1] / "assets/textures/xvisio_office",
                           len(doc["images"]), lighting)
     photo_materials = {}
 

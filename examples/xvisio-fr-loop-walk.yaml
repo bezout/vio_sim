@@ -1,6 +1,6 @@
 # Two round trips in the meeting room, two in the workshop, then return
 # to the initial desk with the same view to exercise SLAM loop closure.
-scene: datta_office_mesh
+scene: xvisio_office_mesh
 renderer: auto
 trajectory: office_loop_walk
 warmup: 2

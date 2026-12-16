@@ -1,5 +1,5 @@
 #include "viosim/scene.hpp"
-#include "viosim/datta_office.hpp"
+#include "viosim/xvisio_office.hpp"
 #include "viosim/lab_room.hpp"
 #include "viosim/mesh_scene.hpp"
 #include <stdexcept>
@@ -11,16 +11,16 @@ static void decal(Surface& s,double u0,double u1,double v0,double v1,int texture
 }
 static void solid(Surface& s,double u0,double u1,double v0,double v1,double value) { s.decals.push_back({u0,u1,v0,v1,gray(value)}); }
 Scene make_scene(const std::string& name,const std::filesystem::path& assets) {
-    if(name=="datta_office_mesh") {
+    if(name=="xvisio_office_mesh") {
         Scene scene;
         scene.name=name;
         scene.room={{-3.60,0,0},{3.60,13.4,2.7}};
         scene.anchor={0,4.35,1.52};
-        scene.mesh=std::make_shared<TriangleMesh>(assets/"datta_office_mesh"/"office.mesh");
+        scene.mesh=std::make_shared<TriangleMesh>(assets/"xvisio_office_mesh"/"office.mesh");
         return scene;
     }
     if(name=="lab_room") return make_lab_room();
-    if(name=="datta_office") return make_datta_office();
+    if(name=="xvisio_office") return make_xvisio_office();
     Scene s; s.name=name;
     if(name=="office" || name=="office_tag" || name=="office_tag_near") {
         s.room={{-3,0,0},{3,7,3}};

@@ -3,7 +3,7 @@
 
 namespace vio {
 // Scene-specific textures follow the common wall, floor and AprilTag textures.
-enum DattaOfficeTexture {
+enum XvisioOfficeTexture {
     DO_WALL = APRILTAG_36H11_4 + 1,
     DO_FLOOR,
     DO_CEILING,
@@ -43,7 +43,7 @@ enum DattaOfficeTexture {
     DO_ROOM_LIGHT
 };
 
-Scene make_datta_office();
-Image8 datta_office_room_light(const Scene&);
-double datta_office_radiance(const Scene&,const TextureBank&,const Hit&,const Material&,double albedo);
+Scene make_xvisio_office();
+Image8 xvisio_office_room_light(const Scene&);
+double xvisio_office_radiance(const Scene&,const TextureBank&,const Hit&,const Material&,double albedo);
 } // namespace vio

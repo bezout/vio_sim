@@ -1,5 +1,5 @@
 #include "viosim/gpu_renderer.hpp"
-#include "viosim/datta_office.hpp"
+#include "viosim/xvisio_office.hpp"
 #include "postprocess_shader.hpp"
 #include "mesh_shader.hpp"
 #include "viosim/mesh_scene.hpp"
@@ -626,7 +626,7 @@ struct GpuRenderer::Impl {
         GenTextures(1,&texture_array);BindTexture(GL_TEXTURE_2D_ARRAY,texture_array);
         // All photo layers contain grayscale intensities in [0,255]. R16F retains
         // every input byte exactly and halves the storage for this larger bank.
-        const GLenum format=(mesh_scene || config.scene=="datta_office")?GL_R16F:GL_R32F;
+        const GLenum format=(mesh_scene || config.scene=="xvisio_office")?GL_R16F:GL_R32F;
         TexStorage3D(GL_TEXTURE_2D_ARRAY,levels,format,width,height,GLsizei(bank.textures.size()));
         PixelStorei(GL_UNPACK_ALIGNMENT,1);
         for(size_t layer=0;layer<bank.textures.size();++layer) {
@@ -826,7 +826,7 @@ struct GpuRenderer::Impl {
         if(mesh_scene) return;
         Uniform1i(location("box_count"),boxes_count);Uniform1i(location("decal_count"),decals_count);
         Uniform1i(location("boxes_per_group"),boxes_per_group);
-        Uniform1i(location("office_room_light"),scene.name=="datta_office"?int(DO_ROOM_LIGHT):-1);
+        Uniform1i(location("office_room_light"),scene.name=="xvisio_office"?int(DO_ROOM_LIGHT):-1);
         static_assert(DO_WINDOWS_WORKSHOP==DO_WINDOWS_MEETING+1);
         Uniform1i(location("office_first_window"),DO_WINDOWS_MEETING);
         Uniform1i(location("lab_scene"),scene.name=="lab_room"?1:0);

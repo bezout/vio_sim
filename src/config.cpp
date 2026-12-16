@@ -12,8 +12,8 @@
 namespace vio {
 const std::vector<std::string>& scene_names() {
     static const std::vector<std::string> scenes={
-        "three_tag_rooms","office","office_tag","office_tag_near","datta_office",
-        "datta_office_mesh","corridor","warehouse","lab_room","multilevel","multilevel_tables","flat_tables"
+        "three_tag_rooms","office","office_tag","office_tag_near","xvisio_office",
+        "xvisio_office_mesh","corridor","warehouse","lab_room","multilevel","multilevel_tables","flat_tables"
     };
     return scenes;
 }
@@ -28,7 +28,7 @@ const std::vector<std::string>& trajectory_names() {
 }
 
 std::string_view trajectory_scene(std::string_view trajectory) {
-    if(trajectory=="office_walk" || trajectory=="office_loop_walk") return "datta_office_mesh";
+    if(trajectory=="office_walk" || trajectory=="office_loop_walk") return "xvisio_office_mesh";
     if(trajectory=="three_tag_visits" || trajectory=="three_tag_mapping" || trajectory=="three_room_scan")
         return "three_tag_rooms";
     if(trajectory=="multilevel_walk") return "multilevel";
@@ -298,7 +298,7 @@ void validate_config(Config& c) {
         c.trajectory=="three_tag_mapping";
     if(!compatible_scene)
         throw std::invalid_argument("Trajectory "+c.trajectory+" requires scene "+std::string(required_scene));
-    require(c.scene!="datta_office_mesh" || c.trajectory!="random_long","The office mesh requires a sampled trajectory");
+    require(c.scene!="xvisio_office_mesh" || c.trajectory!="random_long","The office mesh requires a sampled trajectory");
     require(c.imu_frame=="camera" || c.imu_frame=="legacy_z_up","imu_frame must be camera or legacy_z_up");
     if(c.trajectory=="figure8_forward")
         require(c.motion_reference_camera>=0 && c.motion_reference_camera<(c.camera_count>0?c.camera_count:2),
@@ -458,9 +458,9 @@ std::filesystem::path locate_assets(const Config& c,const std::filesystem::path&
         candidates={parent/"assets/textures",parent/"../share/viosim/assets/textures",fs::current_path()/"assets/textures",VIOSIM_SOURCE_ASSETS};
     }
     for(const auto& p:candidates) {
-        const auto asset=c.scene=="datta_office_mesh" ? p/"datta_office_mesh"/"office.mesh" : p/"floor_tiles.png";
+        const auto asset=c.scene=="xvisio_office_mesh" ? p/"xvisio_office_mesh"/"office.mesh" : p/"floor_tiles.png";
         if(!fs::is_regular_file(asset)) continue;
-        if(c.scene=="datta_office" && !fs::is_regular_file(p/"datta_office"/"wall.png")) continue;
+        if(c.scene=="xvisio_office" && !fs::is_regular_file(p/"xvisio_office"/"wall.png")) continue;
         return fs::weakly_canonical(p);
     }
     throw std::runtime_error("Textures not found. Use --assets /path/to/assets/textures");

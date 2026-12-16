@@ -1,6 +1,6 @@
 #include "viosim/image.hpp"
 #include "viosim/mesh_scene.hpp"
-#include "viosim/datta_office.hpp"
+#include "viosim/xvisio_office.hpp"
 #include <png.h>
 #include <algorithm>
 #include <cmath>
@@ -206,11 +206,11 @@ TextureBank TextureBank::for_scene(const std::filesystem::path& root,const Scene
         TextureBank bank;
         bank.textures.reserve(size_t(scene.mesh->texture_count()));
         for(int i=0;i<scene.mesh->texture_count();++i)
-            bank.textures.emplace_back(read_png(root/"datta_office_mesh"/("image_"+std::to_string(i)+".png")));
+            bank.textures.emplace_back(read_png(root/"xvisio_office_mesh"/("image_"+std::to_string(i)+".png")));
         return bank;
     }
     TextureBank bank(root,scene.name=="lab_room");
-    if(scene.name=="datta_office") {
+    if(scene.name=="xvisio_office") {
         static constexpr const char* names[]={
             "wall","floor","ceiling","windows_meeting","windows_workshop","rack","mountain","workbench",
             "target","monitor","whiteboard","fridge","wood","white","dark","metal","chair","cardboard","plant","screen_back",
@@ -219,8 +219,8 @@ TextureBank TextureBank::for_scene(const std::filesystem::path& root,const Scene
         };
         static_assert(std::size(names)==DO_ROOM_LIGHT-DO_WALL);
         for(const auto* name:names)
-            bank.textures.emplace_back(read_png(root/"datta_office"/(std::string(name)+".png")));
-        bank.textures.emplace_back(datta_office_room_light(scene));
+            bank.textures.emplace_back(read_png(root/"xvisio_office"/(std::string(name)+".png")));
+        bank.textures.emplace_back(xvisio_office_room_light(scene));
     }
     return bank;
 }

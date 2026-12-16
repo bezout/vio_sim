@@ -276,7 +276,7 @@ to change.
 renders four. `--threads` parallelizes camera groups. Existing nonempty output
 directories are refused and are never deleted by VioSim.
 
-`datta_office` uses photo-textured primitives. `datta_office_mesh` uses the full
+`xvisio_office` uses photo-textured primitives. `xvisio_office_mesh` uses the full
 office mesh with baked lighting. Run `viosim generate --config examples/xvisio-fr-loop-walk.yaml`
 for a 92-second stereo sequence with two round trips in each room.
 

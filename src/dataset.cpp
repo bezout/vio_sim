@@ -168,7 +168,7 @@ void generate(Config c,const fs::path& executable) {
 #endif
     const int64_t n=sample_count(c.duration,c.camera_hz);
     if(c.dry_run) {
-        const Scene scene=make_scene(c.scene,c.scene=="datta_office_mesh"?locate_assets(c,executable):fs::path{}); const Rig rig(c);
+        const Scene scene=make_scene(c.scene,c.scene=="xvisio_office_mesh"?locate_assets(c,executable):fs::path{}); const Rig rig(c);
         if(c.depth_every>0) surface_id_png_depth(scene);
         const auto stats=preflight(c,scene,rig);
         std::cout<<std::fixed<<std::setprecision(3)<<"Preflight: "<<n<<" camera groups ("<<rig.size()<<" cameras), "<<stats.distance<<" m traveled, peak "<<stats.max_speed<<" m/s, "<<stats.max_angular_speed<<" rad/s.\n";
