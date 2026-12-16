@@ -27,7 +27,7 @@ void test_configuration_is_validated_after_loading() {
             calibration<<"R= 1 0 0 0 1 0 0 0 1\nT= "<<.08*camera<<" 0 0\n"
                          "SEUCM 640 480 300 300 319.5 239.5 319.5 239.5 .6 1.1\n";
     }
-    const auto write_config=[&](const char* contents) {
+    const auto write_config=[&](const std::string& contents) {
         std::ofstream file(directory.path/"test.yaml");file<<contents;
         require(bool(file),"Cannot write calibration configuration");
     };
@@ -60,6 +60,12 @@ void test_configuration_is_validated_after_loading() {
     auto resized=first;
     resized.width*=2; resized.height*=2;
     vio::validate_config(resized); vio::validate_config(resized);
+    resized.camera_gain[1]=1.15;
+    write_config(vio::dump_config(resized));
+    vio::Config restored;
+    vio::load_config(restored,directory.path/"test.yaml");
+    vio::validate_config(restored);
+    require(vio::dump_config(restored)==vio::dump_config(resized),"Resized calibration did not round trip");
     const auto& k=resized.camera_extrinsics[0].intrinsics;
     require(k==std::array<double,8>{600,600,639.5,479.5,639.5,479.5,.6,1.1},"Incorrect SEUCM resize");
     auto kb=first;kb.camera_model="kbcm";kb.width*=2;kb.height*=2;

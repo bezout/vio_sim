@@ -712,7 +712,9 @@ struct GpuRenderer::Impl : private gpu::Resources {
             BindImageTexture(0,rgbd_rgb,0,GL_TRUE,0,GL_WRITE_ONLY,GL_RGBA8);
             BindImageTexture(1,rgbd_depth,0,GL_TRUE,0,GL_WRITE_ONLY,GL_R32F);
             DispatchCompute(GLuint((config.width+7)/8),GLuint((config.height+7)/8),1);
-            MemoryBarrier(GL_TEXTURE_UPDATE_BARRIER_BIT);
+            // RGB readback converts RGBA8 to RGB. Drivers can use a texture
+            // fetch for that conversion, which must see this dispatch's stores.
+            MemoryBarrier(GL_TEXTURE_UPDATE_BARRIER_BIT|GL_TEXTURE_FETCH_BARRIER_BIT);
             if(config.profile_render) profile_gpu_wait(rgb?(depth?RgbTofRender:RgbRender):TofRender);
             PixelStorei(GL_PACK_ALIGNMENT,1);
             if(rgb) read_texture(rgbd_rgb,GL_RGB,GL_UNSIGNED_BYTE,result.rgb.data.data());

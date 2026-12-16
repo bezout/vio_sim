@@ -19,12 +19,14 @@ still forces CPU, while `renderer: gpu` requires GPU and fails if unavailable.
 ## GPU ray cache, postprocessing, and profiling
 
 The GPU computes camera rays once when the renderer starts, using the same
-UCM/SEUCM shader formulas as the reference path. The default rig shares one table;
-explicit per-camera intrinsics use a separate table for each camera. Tables
-store the two ray differences used by mipmapping when needed.
+UCM/SEUCM/KBCM shader formulas as the reference path. The default rig shares one table;
+explicit per-camera intrinsics use a separate table for each camera. Box scenes also
+store ray differences for mipmapping. Mesh scenes compute ray differentials
+on the GPU during rendering and cache only the directions (3.91 MiB at 640×400,
+one sample per pixel).
 It is independent of poses, trajectory, noise and recording length. Changing
 calibration, resolution or supersampling requires constructing a new renderer.
-At 640x400 it uses 11.72 MiB with `samples: 1` and mipmapping, or 46.88 MiB with
+For box scenes at 640x400 it uses 11.72 MiB with `samples: 1` and mipmapping, or 46.88 MiB with
 `samples: 2`. Without mipmapping, only the ray directions are stored (one third
 of that memory). CPU rendering already precomputes its rays.
 
@@ -68,8 +70,10 @@ The cache falls back to the reference calculation if it exceeds the driver's
 maximum shader-storage buffer size; `ray_cache_MiB=0` identifies that case.
 
 Build `test_viosim_gpu_rays` and pass the texture directory to compare cached and
-reference pixels on a hardware EGL/OpenGL renderer. This explicit GPU test is
-not included in the regular CTest suite, which also runs on machines without a GPU.
+reference pixels on a hardware EGL/OpenGL renderer. Hardware tests are opt-in.
+Configure with `-DVIOSIM_TEST_GPU=ON` and run `ctest --test-dir <build> -L gpu
+--output-on-failure` to check the office, RGB-D readback, stereo geometry,
+calibrated rigs and cached rays. The ray test requires `VIOSIM_BUILD_APPS=ON`.
 
 ```bash
 cmake --build /tmp/slam_build_viosim/standalone --parallel 10 --target test_viosim_gpu_rays
@@ -93,7 +97,7 @@ Import a two-, four- or six-camera `calib_fisheyes.txt` directly:
   --renderer gpu --samples 1 --output /tmp/calibrated_sequence
 ```
 
-The importer reads each `R=`, `T=` and `SEUCM` record without changing the
+The importer reads each `R=`, `T=` and `SEUCM` or `KBCM` record without changing the
 camera-to-IMU transform. All cameras must share the image resolution. A supplied
 `IMU-Fisheye-shift-us` must be zero. Both the CPU and GPU implement the full
 SEUCM model with independent principal point `(cx, cy)` and distortion center
@@ -103,6 +107,14 @@ Flat YAML can instead set `camN_intrinsics: [fx, fy, cx, cy, eu, ev, alpha, beta
 alongside `camera_count`, `camN_rotation_bc`, and `camN_translation_bc`.
 A `calibration: relative/path.txt` entry resolves relative to its YAML file;
 `config_used.yaml` always stores the resolved numerical parameters.
+
+Uniform resolution changes rescale focal lengths and both SEUCM pixel centers
+with the pixel-center convention `(x + 0.5) * scale - 0.5`. The KBCM polynomial
+and all rigid transforms stay fixed. A change of aspect ratio requires a new
+calibration specifying the intended crop. A YAML file containing inline
+intrinsics defines their reference dimensions. Apply overrides on the CLI
+or in a subsequent YAML file. For a synthetic FOV-based rig, focal lengths
+are derived directly from the requested width and FOV.
 
 The included `examples/b50.yaml` uses the exact four-camera optical calibration
 from B50 `dataset1`, at 640x480. Its 20-Hz images, 500-Hz IMU and noise profile
@@ -211,7 +223,8 @@ ctest --test-dir /tmp/slam_build_viosim/standalone --output-on-failure
 | `VIOSIM_BUILD_APPS` | Builds the generator and preview; defaults to ON for standalone builds, OFF as a subdirectory. |
 | `VIOSIM_OPENMP` | Enables parallel rendering when OpenMP is available. |
 | `VIOSIM_GPU` | Enables the EGL/OpenGL backend when development files are available. |
-| `BUILD_TESTING` | Builds CPU tests and the explicit hardware GPU test. |
+| `BUILD_TESTING` | Builds unit and integration tests. |
+| `VIOSIM_TEST_GPU` | Registers GPU tests in CTest on systems with EGL/OpenGL. Defaults to OFF. |
 | `BUILD_SHARED_LIBS` | Selects shared libraries in standalone builds; defaults to OFF. |
 
 For library-only use, configure with `-DVIOSIM_BUILD_APPS=OFF`.
@@ -222,6 +235,24 @@ The build copies `assets/` next to the generator. Install with
 `cmake --install /tmp/slam_build_viosim/standalone --prefix /tmp/viosim-install`.
 Executables go to `bin`, libraries to `lib`, headers to `include`, and
 textures/examples to `share/viosim`.
+
+### Source layout
+
+* `include/viosim/config_fields.inc` lists scalar keys, types and defaults by
+  group. The public `Config` retains flat field access. Parsing, serialization
+  and validation live in `src/config.cpp`. Structured camera and IMU fields
+  have explicit parsing rules.
+* `CameraModel` holds the optical calibration. `Camera` adds the per-pixel
+  buffers used for rendering. The live device and calibration files share
+  the same reported intrinsics and extrinsics.
+* `Simulation::render_camera_group` selects the backend for images and optional
+  geometry. A mesh GPU pass can return range and surface IDs with the images.
+  CPU geometry workers share immutable center rays for each calibration.
+* `src/gpu/` contains EGL context management, GL resources, compute shaders and
+  rendering passes. `src/mipmaps.hpp` builds CPU grayscale and RGB pyramids.
+* `src/dataset.cpp` coordinates export. Calibration and sensor metadata live
+  in `src/dataset_metadata.cpp`, and `src/target_export.cpp` handles AprilGrid
+  geometry and visibility.
 
 ## Generate a sequence
 
@@ -279,6 +310,110 @@ directories are refused and are never deleted by VioSim.
 `xvisio_office` uses photo-textured primitives. `xvisio_office_mesh` uses the full
 office mesh with baked lighting. Run `viosim generate --config examples/xvisio-fr-loop-walk.yaml`
 for a 92-second stereo sequence with two round trips in each room.
+
+### High-resolution stereo
+
+The 640×400 live example uses bilinear filtering to preserve small tag edges.
+The HD override selects mipmaps for a lower corner reprojection error at 1920×1200.
+The preflight estimates uncompressed image, range and ID storage. It does not
+initialize EGL or account for compression, previews or metadata.
+
+```bash
+<build>/apps/viosim generate --config examples/xvisio-fr-loop-walk.yaml \
+  --config examples/xvisio-stereo-hd.yaml --dry-run
+<build>/test_viosim_office examples/xvisio-fr-loop-walk.yaml assets/textures gpu
+```
+
+Omit `--dry-run` to generate a sequence. The HD profile requires a hardware GPU.
+Use `--samples 2` for four subpixel rays. Use `--depth-every 1` for range and
+surface IDs on every frame, or increase the interval to reduce storage.
+Mesh textures retain native dimensions. The GPU builds mipmaps and filters
+grayscale and RGB using UV gradients. `gpu_anisotropy` defaults to 1. Try 4
+on supported hardware to preserve oblique texture detail. The CPU uses
+isotropic trilinear filtering. Geometry uses an instantaneous center ray at
+the frame midpoint, shared with the grayscale pass whenever possible.
+Range is in metres along the unit ray. ToF is optical-axis depth.
+Zero means a miss. Mesh IDs use `7 + 6 * zero_based_group`.
+
+`export_targets: true` reads the furnished mesh's `aprilgrid.yaml`, verifies
+the 280 corners against its geometry and writes the world coordinates to
+`groundtruth/targets.json`. Corner numbers 0–3 run from bottom left through
+bottom right, top right and top left. The CSV includes the libn observation
+index, ideal pixel coordinates, range and visibility for every corner of every
+camera. Visibility tests image bounds and ray occlusion. It does not predict
+decoder success, including during blackout. Projection uses the physical
+calibration and frame midpoint even with a rolling shutter.
+
+Optional grayscale controls default to a global instantaneous shutter,
+unit gain, linear response and no additional noise. For example:
+
+```yaml
+cam1_gain: 1.03
+vignette: 0.25          # fractional attenuation in image corners
+shot_noise: 0.12        # Gaussian approximation, sigma = coefficient * sqrt(signal)
+response_gamma: 1.1     # output exponent 1/gamma
+exposure_ms: 4
+exposure_samples: 3    # equally spaced temporal midpoint samples
+readout_ms: 8          # top to bottom
+```
+
+Exposure and readout extrapolate camera motion locally at constant linear and
+angular velocity, including the camera lever arm. Each duration must fit in
+one camera period. The auxiliary live RGB and ToF captures remain instantaneous.
+The manifest records the effective renderer, geometry backend, Git revision
+at CMake configuration and an FNV-1a checksum over scene assets. For the
+office mesh, it covers the mesh and numbered grayscale layers plus the target
+description when enabled. RGB-only files do not affect a stereo export.
+Use the same driver, resolved config and assets for pixel reproducibility.
+
+The furnished office preserves the original surface IDs and appends the
+new geometry. Its photo boards reference the three original RGB and grayscale
+survey images. Ambient occlusion is baked into the wall, floor and desktop
+atlases. The same geometry is used for stereo, RGB and axial depth.
+
+The calibration board (mesh group 9) is a 7-row, 10-column Standard41h12
+AprilGrid. IDs run from 2045 at the top left to 2114 at the bottom right.
+The measured border spans five 12 mm modules. Its side and the gap between
+neighbouring measured borders are both 60 mm. The nine-module symbols
+therefore cover 108 mm each, leaving 12 mm between printed symbols.
+The panel is 1.20 × 0.84 m with 6 mm white margins. For the default libn
+TL origin, a grid point (u, v, 0) in metres maps to world coordinates
+(-3.52, 2.86 + u, 1.64 - v). Layer 8 uses the same module map for both sensors.
+
+To reproduce `tools/office_aprilgrid_tagStandard41h12_2045.png` with Fast SLAM's libn and OpenCV,
+use the following in a program including `libn/detection/aprilgrid.hpp`.
+The draw dimensions give 12 pixels per module. The crop excludes the outer
+white margin. No libn dependency is needed at simulation time.
+
+```cpp
+n::AprilGrid grid(7, 10, n::SE3(), 0.06, 0.06, 2045, n::AprilGrid::TAGSTANDARD41H12);
+cv::Mat board, cells, check;
+grid.draw(1200, 1536, 198, board);
+cv::Mat ink = board(cv::boundingRect(board == 0));
+CV_Assert(ink.size() == cv::Size(1188, 828));
+cv::resize(ink, cells, cv::Size(99, 69), 0, 0, cv::INTER_AREA);
+cv::resize(cells, check, ink.size(), 0, 0, cv::INTER_NEAREST);
+CV_Assert(cv::countNonZero(check != ink) == 0);
+cv::imwrite("tools/office_aprilgrid_tagStandard41h12_2045.png", cells);
+```
+
+Run `python3 tools/office_textures.py --check` to verify the baked layers
+against the source images and grid description. Omit `--check` to regenerate
+those layers. Rebuild the mesh as well after changing the board geometry.
+
+To regenerate the assets from a fresh `tools/convert_office_glb.py` export,
+run the following from the VioSim root on Linux. Use a separate output
+directory. This requires NumPy, Pillow, DejaVu fonts and a shared build of
+`viosim_core`. Set `lib` to the directory containing `libviosim_core.so`.
+
+```bash
+g++ -std=c++17 -O3 -fopenmp -Iinclude tools/office_occlusion.cpp \
+  -L"$lib" -Wl,-rpath,"$lib" -lviosim_core -o office_occlusion
+OMP_NUM_THREADS=8 python3 tools/furnish_office.py original_export \
+  furnished/textures/xvisio_office_mesh ./office_occlusion
+```
+
+Set `assets` to the absolute path of `furnished/textures` to test the result.
 
 With the VioSim device enabled in Fast SLAM, run the same sequence through
 RGB-textured ToF reconstruction from the Fast SLAM root:
@@ -455,7 +590,10 @@ sequence/
 ├── imu_clean.csv
 ├── groundtruth.csv
 ├── camera_poses.csv
-├── calibration.yaml
+├── calibration.yaml           # reported
+├── calibration_groundtruth.yaml
+├── groundtruth/targets.json   # optional
+├── groundtruth/aprilgrid_corners.csv
 ├── config_used.yaml
 ├── motion_resolved.yaml       # random_long only
 ├── motion_primitives.csv      # random_long only
@@ -494,10 +632,12 @@ gravity: 9.80665                       # m/s², historical default remains 9.81
 motion_time_offset: 4                  # random_long: start inside the motion (seconds)
 motion_time_scale: 1                   # random_long: v scales by s, a by s²
 truth_output: /tmp/run-truth           # optional LIVE export; empty/new directory
-reported_focal_scale: 1.03             # LIVE device calibration only; physical fx/fy unchanged
-reported_baseline_scale: 1             # LIVE device translations only; physical rig unchanged
-reported_u0_offset: 5                  # LIVE principal point shift in pixels, all cameras
+reported_focal_scale: 1.03             # reported calibration; physical fx/fy unchanged
+reported_baseline_scale: 1             # reported translations; physical rig unchanged
+reported_u0_offset: 5                  # reported principal point shift in pixels, all cameras
 reported_v0_offset: -5                 # SEUCM eu/ev remain unchanged
+reported_right_yaw_deg: 0.2            # cam1 local Y rotation
+reported_time_offset_ms: 1.5           # camera -> IMU shift in calibration metadata
 blackout_start: 12                     # camera images become black; IMU is unaffected
 blackout_duration: 2                   # seconds; zero disables the blackout
 ```
@@ -506,8 +646,9 @@ blackout_duration: 2                   # seconds; zero disables the blackout
 The live truth file uses the actual output timestamp and the unmodified
 simulation timestamp for each IMU sample. It contains the exact bias realization,
 not an independently regenerated random sequence. No images are stored.
-The two `reported_*` options only affect the live device, not offline dataset
-calibration. `motion_time_scale` also scales the initial static interval;
+The `reported_*` settings affect the live calibration and offline
+`calibration.yaml`. Physical poses, rendered pixels, timestamps and
+`calibration_groundtruth.yaml` stay unchanged. `motion_time_scale` also scales the initial static interval;
 the primitive tape remains in generator time, with the offset/scale recorded
 in `config_used.yaml`. The benchmark presets use 9.80665 m/s² to avoid confusing
 a gravity-reference discrepancy with an estimated accelerometer bias.
