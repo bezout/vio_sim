@@ -1,0 +1,14 @@
+# Apply after xvisio-fr-loop-walk.yaml with a second --config.
+# One center ray per pixel, native texture mipmaps, ideal corner projections.
+width: 1920
+height: 1200
+renderer: gpu
+gpu_precompute_rays: true
+gpu_postprocess: true
+texture_filter: mipmap
+samples: 1
+export_targets: true
+depth_every: 0
+preview_count: 3
+threads: 4
+output: output/xvisio-stereo-hd

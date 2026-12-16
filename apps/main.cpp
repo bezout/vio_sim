@@ -40,6 +40,12 @@ Sensors:
   --alpha VALUE --beta VALUE    SEUCM parameters (defaults 4/9 and 1)
   --baseline 0.08 --fov-deg 120 --xi 0.8
   --right-yaw-deg 1 --right-roll-deg 0.6
+  --exposure-ms M --exposure-samples N  Temporal integration (off, N=3)
+  --readout-ms M               Top-to-bottom rolling readout (default 0)
+  --camN-gain G --vignette V --response-gamma G --shot-noise S
+  --reported-focal-scale S --reported-baseline-scale S
+  --reported-u0-offset X --reported-v0-offset Y
+  --reported-right-yaw-deg D --reported-time-offset-ms M
   --camera-count 2|4|6         Enable explicit rig extrinsics (normally from YAML)
   --calibration FILE          Import a SEUCM or KBCM rig (zero time shift)
   --camN-intrinsics [8 values]  fx,fy,u0,v0,eu,ev,alpha,beta (SEUCM)
@@ -64,6 +70,7 @@ Sensors:
 
 Rendering / export:
   --renderer cpu|gpu|auto       Default: auto (hardware GPU, otherwise CPU); OpenGL 4.3
+  --gpu-anisotropy N           Mesh mipmaps, 1 (default) through 16 if supported
   --gpu-precompute-rays true|false  Cache camera rays (default true)
   --gpu-postprocess true|false  GPU blur/noise and 8-bit readback (default true)
   --profile-render true|false   Measure GPU and host rendering stages
@@ -75,6 +82,7 @@ Rendering / export:
   --output DIRECTORY           Must not contain existing files
   --assets TEXTURE_DIRECTORY   Optional explicit texture location
   --preview-count N            Stereo strips in debug/preview.png (default 5)
+  --export-targets true|false  AprilGrid world corners and per-camera projections
   --depth-every N               Save center-ray range/IDs every N frames (0=off)
   --distance-shading true|false Legacy view-dependent attenuation (default false)
   --dry-run                    Check configuration and trajectory without writing
@@ -119,7 +127,9 @@ int main(int argc,char** argv) {
         }
         vio::Config cfg=preset.empty() ? vio::Config{} : vio::preset_config(preset);
         for(const auto& path:config_paths) vio::load_config(cfg,path);
-        for(const auto& item:overrides) vio::set_option(cfg,item.first,item.second);
+        // An imported rig provides default dimensions. Explicit CLI sizes win in either order.
+        for(const auto& item:overrides) if(item.first=="calibration") vio::set_option(cfg,item.first,item.second);
+        for(const auto& item:overrides) if(item.first!="calibration") vio::set_option(cfg,item.first,item.second);
         if(command=="config") { vio::validate_config(cfg); std::cout<<vio::dump_config(cfg); }
         else vio::generate(cfg,argv[0]);
         return 0;

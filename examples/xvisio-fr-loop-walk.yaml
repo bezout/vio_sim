@@ -17,6 +17,8 @@ height: 400
 fov_deg: 110
 baseline: 0.08
 samples: 1
-texture_filter: mipmap
+# Keep small markers readable on the live 640x400 stream.
+# The HD dataset overlay selects mipmaps.
+texture_filter: bilinear
 preview_count: 9
 output: output/xvisio-fr-loop-walk

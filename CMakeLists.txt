@@ -15,6 +15,8 @@ set(VIOSIM_CORE_SOURCES
   src/camera.cpp
   src/config.cpp
   src/dataset.cpp
+  src/dataset_metadata.cpp
+  src/target_export.cpp
   src/xvisio_office.cpp
   src/gpu/context.cpp
   src/gpu/resources.cpp
@@ -32,6 +34,9 @@ option(VIOSIM_OPENMP "Enable parallel VioSim frame rendering" ON)
 option(VIOSIM_GPU "Enable the optional EGL/OpenGL compute renderer" ON)
 
 add_subdirectory(long_motion)
+if(LIBMODE STREQUAL "SHARED")
+  set_property(TARGET viosim_long_motion PROPERTY POSITION_INDEPENDENT_CODE ON)
+endif()
 
 find_package(PNG REQUIRED)
 if(VIOSIM_OPENMP)
@@ -41,7 +46,14 @@ endif()
 add_library(viosim_core ${LIBMODE} ${VIOSIM_CORE_SOURCES})
 target_compile_features(viosim_core PUBLIC cxx_std_17)
 target_include_directories(viosim_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+execute_process(COMMAND git describe --always --dirty --abbrev=12
+  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+  OUTPUT_VARIABLE VIOSIM_REVISION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(NOT VIOSIM_REVISION)
+  set(VIOSIM_REVISION unknown)
+endif()
 target_compile_definitions(viosim_core PRIVATE
+  VIOSIM_REVISION="${VIOSIM_REVISION}"
   VIOSIM_SOURCE_ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/assets/textures")
 target_link_libraries(viosim_core PUBLIC PNG::PNG PRIVATE viosim::long_motion)
 
