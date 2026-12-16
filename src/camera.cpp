@@ -2,7 +2,8 @@
 #include <stdexcept>
 namespace vio {
 Camera::Camera(const Config& c,bool precompute):Camera(c,CameraExtrinsic{},precompute) {}
-Camera::Camera(const Config& c,const CameraExtrinsic& calibration,bool precompute):width(c.width),height(c.height),samples(c.samples),cx((width-1)*.5),cy((height-1)*.5),eu(cx),ev(cy),xi(c.xi),alpha(c.alpha),beta(c.beta),seucm(c.camera_model=="seucm") {
+CameraModel::CameraModel(const Config& c,const CameraExtrinsic& calibration)
+    :width(c.width),height(c.height),cx((width-1)*.5),cy((height-1)*.5),eu(cx),ev(cy),xi(c.xi),alpha(c.alpha),beta(c.beta),seucm(c.camera_model=="seucm") {
     const double theta=radians(c.fov_deg*.5);
     const double st=std::sin(theta),ct=std::cos(theta);
     fx=fy=cx*(seucm ? alpha*std::sqrt(beta*st*st+ct*ct)+(1-alpha)*ct : ct+xi)/st;
@@ -22,28 +23,30 @@ Camera::Camera(const Config& c,const CameraExtrinsic& calibration,bool precomput
         }
         kb_radius_max=kb_radius(kb_theta_max);
     }
-    prepare_rays(precompute);
-}
-double Camera::kb_radius(double theta) const {
-    const double z=theta*theta;
-    return theta*(1+z*(distortion[0]+z*(distortion[1]+z*(distortion[2]+z*distortion[3]))));
-}
-double Camera::kb_radius_derivative(double theta) const {
-    const double z=theta*theta;
-    return 1+z*(3*distortion[0]+z*(5*distortion[1]+z*(7*distortion[2]+z*9*distortion[3])));
-}
-void Camera::prepare_rays(bool precompute) {
     // Reject configurations whose image corners lie outside the inverse domain.
     if(!kbcm) for(double u:{-.5,double(width)-.5}) for(double v:{-.5,double(height)-.5}) {
         const auto ray=unproject(u,v);
         if(!std::isfinite(ray.z)) throw std::invalid_argument("Camera image exceeds projection domain; reduce FOV or alpha/beta");
     }
-    // FOV is measured between the outermost pixel centers on the horizontal midline.
+}
+Camera::Camera(const Config& c,const CameraExtrinsic& calibration,bool precompute)
+    :CameraModel(c,calibration),samples(c.samples) {
     if(kbcm) {
         valid.resize(size_t(width)*height);
-        for(int y=0;y<height;++y) for(int x=0;x<width;++x) valid[size_t(y)*width+x]=std::isfinite(unproject(x,y).z);
+        for(int y=0;y<height;++y) for(int x=0;x<width;++x) valid[size_t(y)*width+x]=std::hypot((x-cx)/fx,(y-cy)/fy)<=kb_radius_max;
     }
-    if(!precompute) return;
+    if(precompute) prepare_rays();
+}
+double CameraModel::kb_radius(double theta) const {
+    const double z=theta*theta;
+    return theta*(1+z*(distortion[0]+z*(distortion[1]+z*(distortion[2]+z*distortion[3]))));
+}
+double CameraModel::kb_radius_derivative(double theta) const {
+    const double z=theta*theta;
+    return 1+z*(3*distortion[0]+z*(5*distortion[1]+z*(7*distortion[2]+z*9*distortion[3])));
+}
+void Camera::prepare_rays() {
+    if(!rays.empty()) return;
     const int sw=width*samples,sh=height*samples; rays.resize(size_t(sw)*sh);
     const double step=1.0/samples;
     for(int y=0;y<sh;++y) for(int x=0;x<sw;++x) {
@@ -56,7 +59,7 @@ void Camera::prepare_rays(bool precompute) {
         rays[size_t(y)*sw+x]={Float3(d),Float3(dx),Float3(dy)};
     }
 }
-Vec3 Camera::unproject(double u,double v) const {
+Vec3 CameraModel::unproject(double u,double v) const {
     if(kbcm) {
         const double x=(u-cx)/fx,y=(v-cy)/fy,r=std::hypot(x,y);
         if(r>kb_radius_max) return {NAN,NAN,NAN};
@@ -76,7 +79,7 @@ Vec3 Camera::unproject(double u,double v) const {
     const double l=(xi+std::sqrt(1+(1-xi*xi)*r2))/(1+r2);
     return normalized({l*x,l*y,l-xi});
 }
-std::array<double,2> Camera::project(Vec3 p) const {
+std::array<double,2> CameraModel::project(Vec3 p) const {
     if(kbcm) {
         if(p.z<=0) return {NAN,NAN};
         const double r=std::hypot(p.x,p.y),t=std::atan2(r,p.z);
@@ -95,6 +98,18 @@ std::array<double,2> Camera::project(Vec3 p) const {
     const double denominator=seucm ? (1-alpha)*p.z+alpha*std::sqrt(beta*(p.x*p.x+p.y*p.y)+p.z*p.z) : p.z+xi*norm(p);
     if(denominator<=0) return {NAN,NAN};
     return {fx*p.x/denominator+(seucm?eu:cx),fy*p.y/denominator+(seucm?ev:cy)};
+}
+CameraModel reported_camera(const Config& c,CameraModel camera) {
+    camera.fx*=c.reported_focal_scale;
+    camera.fy*=c.reported_focal_scale;
+    camera.cx+=c.reported_u0_offset;
+    camera.cy+=c.reported_v0_offset;
+    return camera;
+}
+Pose reported_extrinsic(const Config& c,size_t index,Pose pose) {
+    pose.p=pose.p*c.reported_baseline_scale;
+    if(index==1) pose.R=pose.R*ry(radians(c.reported_right_yaw_deg));
+    return pose;
 }
 Rig::Rig(const Config& c) {
     if(c.camera_count>0) {

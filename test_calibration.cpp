@@ -51,6 +51,24 @@ void test_configuration_is_validated_after_loading() {
     vio::set_option(pending,"duration","20");vio::validate_config(pending);
     require(vio::dump_config(pending)==vio::dump_config(first),"CLI override did not repair the pending configuration");
 
+    write_config("width: 1280\nheight: 960\ncalibration: rig.txt\n");
+    auto sized_first=read_config();vio::validate_config(sized_first);
+    write_config("calibration: rig.txt\nwidth: 1280\nheight: 960\n");
+    auto sized_last=read_config();vio::validate_config(sized_last);
+    require(sized_first.width==1280 && vio::dump_config(sized_first)==vio::dump_config(sized_last),
+            "Calibration overrides depend on key order");
+    auto resized=first;
+    resized.width*=2; resized.height*=2;
+    vio::validate_config(resized); vio::validate_config(resized);
+    const auto& k=resized.camera_extrinsics[0].intrinsics;
+    require(k==std::array<double,8>{600,600,639.5,479.5,639.5,479.5,.6,1.1},"Incorrect SEUCM resize");
+    auto kb=first;kb.camera_model="kbcm";kb.width*=2;kb.height*=2;
+    vio::validate_config(kb);
+    require(kb.camera_extrinsics[0].intrinsics[4]==319.5,"KB distortion changed on resize");
+    resized.height+=1;
+    rejected=false;
+    try { vio::validate_config(resized); } catch(const std::invalid_argument&) { rejected=true; }
+    require(rejected,"Accepted calibrated aspect ratio change");
     pending.camera_extrinsics[0].intrinsics[0]=-1.;
     rejected=false;
     try { vio::validate_config(pending); } catch(const std::invalid_argument&) { rejected=true; }

@@ -10,29 +10,37 @@ struct Float3 {
     operator Vec3() const { return {x,y,z}; }
 };
 struct RaySample { Float3 d,dx,dy; };
-struct Camera {
-    int width,height,samples;
+// Copying a calibration never copies pixel-sized buffers.
+struct CameraModel {
+    int width,height;
     double fx,fy,cx,cy,eu,ev,xi,alpha,beta;
-    bool seucm;
-    bool kbcm=false;
+    bool seucm,kbcm=false;
     std::array<double,4> distortion{};
-    std::vector<uint8_t> valid;
     double kb_theta_max=0,kb_radius_max=0;
-    std::vector<RaySample> rays;
-    explicit Camera(const Config&,bool precompute=true);
-    Camera(const Config&,const CameraExtrinsic&,bool precompute=true);
+
+    CameraModel(const Config&,const CameraExtrinsic& calibration={});
     Vec3 unproject(double u,double v) const;
     std::array<double,2> project(Vec3 p) const;
 private:
     double kb_radius(double theta) const;
     double kb_radius_derivative(double theta) const;
-    void prepare_rays(bool precompute);
+};
+struct Camera : CameraModel {
+    int samples;
+    std::vector<uint8_t> valid;
+    std::vector<RaySample> rays;
+    explicit Camera(const Config&,bool precompute=true);
+    Camera(const Config&,const CameraExtrinsic&,bool precompute=true);
+    void prepare_rays();
 };
 struct Pose { Vec3 p; Mat3 R; };
 // Maps configured IMU axes into the original Z-up trajectory body frame.
 inline Mat3 imu_basis_rotation(const Config& c) {
     return c.imu_frame=="camera" ? Mat3{{1,0,0,0,0,1,0,-1,0}} : Mat3{};
 }
+// Metadata only, shared by the offline writer and the live device.
+CameraModel reported_camera(const Config&,CameraModel physical);
+Pose reported_extrinsic(const Config&,size_t index,Pose physical);
 struct Rig {
     std::vector<Pose> BC;
     explicit Rig(const Config&);
